@@ -114,15 +114,15 @@ jobs:
           if ($id -notmatch '^\d{6,12}$') { throw "ID inválido" }
           $tec = Get-ChildItem "$env:RUNNER_TEMP\dl\tec" -Recurse -Filter "assist-tecnico.exe" | Select-Object -First 1
           $falhas = 0
-          # O servidor atual perde 1 em 6 encontros pela ponte: até 3 tentativas por modo, reprova se as 3 falharem.
-          # Cada tentativa começa com o log do técnico vazio e só vale se o cliente registrar um login aceito novo.
+          # Uma tentativa só por modo: o servidor de ponte não perde mais o encontro (1.1.17, 27/12). Falhou, é defeito.
+          # Começa com o log do técnico vazio e só vale se o cliente registrar um login aceito novo.
           function LogCliente($padrao) {
             @(Get-ChildItem "C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Suporte\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName } | Select-String -Pattern $padrao).Count
           }
           foreach ($modo in @("direta", "relay")) {
             $args_ = @("--connect", $id, "--password", $env:E2E_SENHA); if ($modo -eq "relay") { $args_ += "--relay" }
             $ok = $false
-            for ($t = 1; $t -le 3 -and -not $ok; $t++) {
+            for ($t = 1; $t -le 1 -and -not $ok; $t++) {
               Get-Process | Where-Object { $_.ProcessName -like "assist-tecnico*" -or $_.ProcessName -like "ASSIST-Tecnico*" } | Stop-Process -Force -ErrorAction SilentlyContinue
               Start-Sleep 3
               Get-ChildItem "$env:APPDATA\ASSIST-Tecnico\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -140,7 +140,7 @@ jobs:
               "conexão ${modo}, tentativa ${t}: erros no técnico=$erro, logins aceitos no cliente=$aceitos"
               $ok = ($erro -eq 0 -and $aceitos -ge 1)
             }
-            if ($ok) { "conexão ${modo}: precisou de $($t - 1) tentativa(s)" } else { "::error::conexão $modo falhou nas 3 tentativas"; $falhas++ }
+            if ($ok) { "conexão ${modo}: entrou de primeira" } else { "::error::conexão $modo falhou"; $falhas++ }
           }
           "--- log do cliente (servidor)"
           Get-ChildItem "C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Suporte\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue |
@@ -165,7 +165,7 @@ jobs:
           $aceitosAntes = LogCliente "peer info supported_encoding"
           if ($aceitosAntes -lt 1) { "::error::o log do cliente não tem a marca de login aceito; o teste não provaria nada"; throw "senha errada" }
           $chegou = $false
-          for ($t = 1; $t -le 3 -and -not $chegou; $t++) {
+          for ($t = 1; $t -le 1 -and -not $chegou; $t++) {
             Get-Process | Where-Object { $_.ProcessName -like "assist-tecnico*" -or $_.ProcessName -like "ASSIST-Tecnico*" } | Stop-Process -Force -ErrorAction SilentlyContinue
             Start-Sleep 3
             $abertasAntes = LogCliente "Connection opened from"
