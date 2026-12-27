@@ -22,6 +22,14 @@ on:
           - todas
           - x86_64
           - aarch64
+      imagem:
+        description: 'versao do macOS do runner, para quando uma delas nao tem Mac livre'
+        required: false
+        default: '15'
+        type: choice
+        options:
+          - '15'
+          - '26'
 
 env:
   SCITER_RUST_VERSION: "1.75" # https://github.com/rustdesk/rustdesk/discussions/7503, also 1.78 has ABI change which causes our sciter version not working, https://blog.rust-lang.org/2024/03/30/i128-layout-update.html
@@ -69,6 +77,8 @@ jobs:
         shell: bash
         env:
           ARQUITETURA: ${{ inputs.arquitetura || 'todas' }}
+          IMAGEM: ${{ inputs.imagem || '15' }}
+        # imagem 26: a 1.5.5 oficial compila em macos-26 e macos-26-intel.
         # x86_64: macos-latest e macos-14 sao M1. aarch64: sem --disable-flutter-texture-render, ver
         # https://github.com/rustdesk/rustdesk/issues/6296
         run: |
@@ -76,7 +86,8 @@ jobs:
             {"target": "x86_64-apple-darwin", "os": "macos-15-intel", "extra-build-args": "", "arch": "x86_64", "vcpkg-triplet": "x64-osx"},
             {"target": "aarch64-apple-darwin", "os": "macos-15", "extra-build-args": "--screencapturekit", "arch": "aarch64", "vcpkg-triplet": "arm64-osx"}
           ]'
-          jobs=$(jq -c --arg a "$ARQUITETURA" 'map(select($a == "todas" or .arch == $a))' <<< "$todas")
+          [ "$IMAGEM" = 15 ] || [ "$IMAGEM" = 26 ] || { echo "::error::imagem desconhecida: $IMAGEM"; exit 1; }
+          jobs=$(jq -c --arg a "$ARQUITETURA" --arg i "$IMAGEM" 'map(select($a == "todas" or .arch == $a) | .os |= sub("^macos-15"; "macos-" + $i))' <<< "$todas")
           [ "$jobs" != "[]" ] || { echo "::error::arquitetura desconhecida: $ARQUITETURA"; exit 1; }
           echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
 
