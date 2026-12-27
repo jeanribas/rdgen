@@ -64,6 +64,17 @@ jobs:
           $app = Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object DisplayName -eq "Suporte"
           if ($app) { "Aplicativos instalados: $($app.DisplayName) $($app.DisplayVersion)" } else { $erros += "não aparece em Aplicativos instalados" }
           if (Test-Path "$env:PUBLIC\Desktop\Suporte.lnk") { "atalho: Área de Trabalho\Suporte.lnk" } else { $erros += "sem atalho Suporte na Área de Trabalho" }
+          # versão: a esperada vem de teste/versao (uma linha); sem o arquivo, reprova
+          $esperada = (Get-Content "$env:GITHUB_WORKSPACE\teste\versao" -ErrorAction SilentlyContinue | Select-Object -First 1)
+          $vExe = if (Test-Path $exe) { "$((Get-Item $exe).VersionInfo.ProductVersion)" } else { "" }
+          "versão em Aplicativos instalados: $($app.DisplayVersion); do executável: $vExe"
+          if (-not $esperada) { $erros += "teste/versao não existe ou está vazio" }
+          else {
+            $esperada = $esperada.Trim()
+            foreach ($v in @(@("Aplicativos instalados", "$($app.DisplayVersion)"), @("executável", $vExe))) {
+              if (($v[1] -split '\+')[0].Trim() -ne $esperada) { $erros += "versão em $($v[0]) é '$($v[1])' (esperada $esperada)" }
+            }
+          }
           if ($erros) { $erros | ForEach-Object { "::error::$_" }; throw "instalação" }
 
       - name: Serviço volta depois de desinstalar e reinstalar o serviço
@@ -95,23 +106,41 @@ jobs:
           if ($saida -notmatch "Done") { throw "senha permanente não gravada" }
           $v = (& $exe --option allow-remote-config-modification 2>&1 | Out-String).Trim(); "allow-remote-config-modification: $v"
           if ($v -ne "Y") { "::error::allow-remote-config-modification=$v (esperado Y)"; throw "modificação remota de configuração" }
+          foreach ($par in @(@("allow-numeric-one-time-password", "Y"), @("temporary-password-length", "8"))) {
+            $v = (& $exe --option $par[0] 2>&1 | Out-String).Trim(); "$($par[0]): $v"
+            if ($v -ne $par[1]) { "::error::$($par[0])=$v (esperado $($par[1]))"; throw "senha de uso único" }
+          }
           $id = (& $exe --get-id 2>&1 | Out-String).Trim(); "ID do cliente: $id"
           if ($id -notmatch '^\d{6,12}$') { throw "ID inválido" }
           $tec = Get-ChildItem "$env:RUNNER_TEMP\dl\tec" -Recurse -Filter "assist-tecnico.exe" | Select-Object -First 1
           $falhas = 0
+          # O servidor atual perde 1 em 6 encontros pela ponte: até 3 tentativas por modo, reprova se as 3 falharem.
+          # Cada tentativa começa com o log do técnico vazio e só vale se o cliente registrar um login aceito novo.
+          function LogCliente($padrao) {
+            @(Get-ChildItem "C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Suporte\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName } | Select-String -Pattern $padrao).Count
+          }
           foreach ($modo in @("direta", "relay")) {
             $args_ = @("--connect", $id, "--password", $env:E2E_SENHA); if ($modo -eq "relay") { $args_ += "--relay" }
-            Get-Process | Where-Object { $_.ProcessName -like "assist-tecnico*" -or $_.ProcessName -like "ASSIST-Tecnico*" } | Stop-Process -Force -ErrorAction SilentlyContinue
-            Start-Sleep 3
-            Start-Process $tec.FullName -ArgumentList $args_
-            Start-Sleep 40
-            Print "conexao-$modo"
-            $logs = Get-ChildItem "$env:APPDATA\ASSIST-Tecnico\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue
-            "--- log do técnico ($modo)"
-            $linhas = $logs | ForEach-Object { Get-Content $_.FullName } | Select-String -Pattern "Session|Connection|connected|relay|secure|ERROR"
-            $linhas | Select-Object -Last 15 | ForEach-Object { $_.Line }
-            # Só erro de conexão reprova; "Failed to get hwcodec config" é aviso de 1ª execução.
-            if ($linhas | Where-Object { $_.Line -match "Connection closed|Failed to secure|Connection error" }) { "::error::conexão $modo falhou"; $falhas++ }
+            $ok = $false
+            for ($t = 1; $t -le 3 -and -not $ok; $t++) {
+              Get-Process | Where-Object { $_.ProcessName -like "assist-tecnico*" -or $_.ProcessName -like "ASSIST-Tecnico*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+              Start-Sleep 3
+              Get-ChildItem "$env:APPDATA\ASSIST-Tecnico\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+              $antes = LogCliente "peer info supported_encoding"
+              Start-Process $tec.FullName -ArgumentList $args_
+              Start-Sleep 40
+              Print "conexao-$modo"
+              $logs = Get-ChildItem "$env:APPDATA\ASSIST-Tecnico\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue
+              "--- log do técnico ($modo, tentativa $t)"
+              $linhas = $logs | ForEach-Object { Get-Content $_.FullName } | Select-String -Pattern "Session|Connection|connected|relay|secure|ERROR"
+              $linhas | Select-Object -Last 15 | ForEach-Object { $_.Line }
+              # Só erro de conexão reprova; "Failed to get hwcodec config" é aviso de 1ª execução.
+              $erro = @($linhas | Where-Object { $_.Line -match "Connection closed|Failed to secure|Connection error" }).Count
+              $aceitos = (LogCliente "peer info supported_encoding") - $antes
+              "conexão ${modo}, tentativa ${t}: erros no técnico=$erro, logins aceitos no cliente=$aceitos"
+              $ok = ($erro -eq 0 -and $aceitos -ge 1)
+            }
+            if ($ok) { "conexão ${modo}: precisou de $($t - 1) tentativa(s)" } else { "::error::conexão $modo falhou nas 3 tentativas"; $falhas++ }
           }
           "--- log do cliente (servidor)"
           Get-ChildItem "C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Suporte\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue |
@@ -120,6 +149,76 @@ jobs:
           "conexões abertas no cliente: $abertas"
           if ($abertas -lt 1) { "::error::nenhuma conexão chegou ao cliente"; $falhas++ }
           if ($falhas) { throw "conexão do técnico falhou" }
+
+      - name: Senha errada é recusada
+        shell: pwsh
+        run: |
+          $exe = "$env:ProgramFiles\Suporte\Suporte.exe"
+          $id = (& $exe --get-id 2>&1 | Out-String).Trim()
+          $tec = Get-ChildItem "$env:RUNNER_TEMP\dl\tec" -Recurse -Filter "assist-tecnico.exe" | Select-Object -First 1
+          function LogCliente($padrao) {
+            @(Get-ChildItem "C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Suporte\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName } | Select-String -Pattern $padrao).Count
+          }
+          # Mensagens do 1.5.5 (src/server/connection.rs): "Connection opened from" quando a tentativa chega;
+          # "peer info supported_encoding" só sai depois de authorized = true (login aceito). A senha errada não
+          # gera linha própria no cliente (só responde "Wrong Password" ao técnico).
+          $aceitosAntes = LogCliente "peer info supported_encoding"
+          if ($aceitosAntes -lt 1) { "::error::o log do cliente não tem a marca de login aceito; o teste não provaria nada"; throw "senha errada" }
+          $chegou = $false
+          for ($t = 1; $t -le 3 -and -not $chegou; $t++) {
+            Get-Process | Where-Object { $_.ProcessName -like "assist-tecnico*" -or $_.ProcessName -like "ASSIST-Tecnico*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep 3
+            $abertasAntes = LogCliente "Connection opened from"
+            Start-Process $tec.FullName -ArgumentList @("--connect", $id, "--password", "senha-errada-$(Get-Random)")
+            Start-Sleep 40
+            $chegou = (LogCliente "Connection opened from") -gt $abertasAntes
+            "tentativa ${t}: chegou ao cliente=$chegou"
+          }
+          $novos = (LogCliente "peer info supported_encoding") - $aceitosAntes
+          Get-Process | Where-Object { $_.ProcessName -like "assist-tecnico*" -or $_.ProcessName -like "ASSIST-Tecnico*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (-not $chegou) { "::error::a tentativa com senha errada não chegou ao cliente"; throw "senha errada" }
+          if ($novos -ne 0) { "::error::senha errada abriu sessão ($novos login(s) aceito(s))"; throw "senha errada" }
+          "senha errada recusada"
+
+      - name: O Suporte não fala com nenhuma API (sem heartbeat)
+        shell: pwsh
+        run: |
+          $logs = @(Get-ChildItem "C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Suporte\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue)
+          if (-not $logs) { "::error::sem log do Suporte: nada a conferir"; throw "heartbeat" }
+          # Mensagens do 1.5.5 (src/hbbs_http/sync.rs). Envio de heartbeat bem sucedido não tem linha própria; a falha e o
+          # que vem da resposta têm.
+          $achou = @($logs | ForEach-Object { Get-Content $_.FullName } | Select-String -Pattern "Heartbeat failed|sysinfo updated|sysinfo not changed|sysinfo required to forcely update|strategy updated|Audit post")
+          if ($achou) { $achou | Select-Object -Last 5 | ForEach-Object { $_.Line }; "::error::o Suporte tentou falar com uma API"; throw "heartbeat" }
+          "nenhuma tentativa de heartbeat no log"
+
+      - name: Cópia baixada abre o instalado
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Print($nome) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$env:RUNNER_TEMP\prints\$nome.png"); "print: $nome"
+          }
+          function Processos { @(Get-CimInstance Win32_Process -Filter "Name='Suporte.exe'") }
+          function Janelas { @(Processos | Where-Object { -not ($_.CommandLine -replace '^\s*("[^"]*"|.*?\.exe)', '').Trim() }) }
+          function Fechar { Janelas | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
+          $svc = Get-Service -Name "Suporte" -ErrorAction SilentlyContinue
+          if (-not $svc -or $svc.Status -ne "Running") { "::error::serviço fora do ar"; throw "cópia baixada" }
+          Fechar; Start-Sleep 3
+          $copia = "$env:LOCALAPPDATA\suporte\*"
+          Start-Process "$env:RUNNER_TEMP\dl\assist-suporte.exe"
+          $limite = (Get-Date).AddSeconds(40)
+          do { Start-Sleep 2; $inst = @(Janelas | Where-Object { $_.ExecutablePath -like "$env:ProgramFiles\Suporte\*" }) } while (-not $inst -and (Get-Date) -lt $limite)
+          Start-Sleep 10
+          Print "copia-baixada"
+          $inst = @(Janelas | Where-Object { $_.ExecutablePath -like "$env:ProgramFiles\Suporte\*" })
+          $sobras = @(Processos | Where-Object { $_.ExecutablePath -like $copia })
+          Processos | ForEach-Object { "processo: $($_.ExecutablePath) | $($_.CommandLine)" }
+          Fechar
+          if (-not $inst) { "::error::o app instalado não abriu em 40 s"; throw "cópia baixada" }
+          if ($sobras) { "::error::a cópia baixada continuou rodando de %LOCALAPPDATA%\suporte"; throw "cópia baixada" }
+          "cópia baixada abriu o instalado"
 
       - name: App do cliente nos modos claro e escuro
         shell: pwsh
@@ -147,6 +246,113 @@ jobs:
         with:
           name: prints-windows
           path: ${{ runner.temp }}/prints/*.png
+          retention-days: 3
+
+  windows-msi:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: teste }
+
+      - name: Baixar o MSI e o .exe do cliente
+        shell: pwsh
+        run: |
+          $alvo = (Get-Content teste/alvo -ErrorAction SilentlyContinue | Select-Object -First 1); if (-not $alvo) { $alvo = "homologacao" }
+          $cli = if ($alvo -eq "producao") { "https://rd.assist.com.br/downloads" } else { "https://rd.assist.com.br/homologacao/cliente" }
+          "alvo: $alvo"
+          $h = @{ Authorization = "Basic " + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($env:DL_USUARIO):$($env:DL_SENHA)")) }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\dl", "$env:RUNNER_TEMP\prints" | Out-Null; Set-Location "$env:RUNNER_TEMP\dl"
+          Invoke-WebRequest "$cli/SHA256SUMS" -Headers $h -OutFile SUMS-cli
+          foreach ($nome in @("assist-suporte.msi", "assist-suporte.exe")) {
+            Invoke-WebRequest "$cli/$nome" -Headers $h -OutFile $nome
+            $esp = ((Select-String -Path SUMS-cli -Pattern "  $([regex]::Escape($nome))$").Line -split ' ')[0]
+            $real = (Get-FileHash $nome -Algorithm SHA256).Hash.ToLower()
+            if ($esp -ne $real) { throw "SHA-256 diferente em $nome" }
+            "SHA-256 ok: $nome"
+          }
+
+      - name: Instalar o MSI e conferir
+        shell: pwsh
+        run: |
+          $log = "$env:RUNNER_TEMP\msi.log"
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$env:RUNNER_TEMP\dl\assist-suporte.msi`" /qn /norestart /l*v `"$log`"" -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); Get-Content $log -Tail 60; "::error::msiexec passou de 5 min"; throw "msi" }
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { Get-Content $log -Tail 60; "::error::msiexec saiu com $($p.ExitCode)"; throw "msi" }
+          $limite = (Get-Date).AddMinutes(2)
+          do { Start-Sleep 5; $svc = Get-Service -Name "Suporte" -ErrorAction SilentlyContinue } while ((-not $svc -or $svc.Status -ne "Running") -and (Get-Date) -lt $limite)
+          Start-Sleep 20
+          $erros = @()
+          $svc = Get-Service -Name "Suporte" -ErrorAction SilentlyContinue
+          if (-not $svc) { $erros += "serviço Suporte não criado" }
+          else {
+            "serviço: $($svc.Status) $($svc.StartType)"
+            if ($svc.Status -ne "Running") { $erros += "serviço parado" }
+            if ($svc.StartType -ne "Automatic") { $erros += "serviço não é automático" }
+          }
+          $exe = "$env:ProgramFiles\Suporte\Suporte.exe"
+          if (-not (Test-Path $exe)) { $erros += "faltando $exe" }
+          # O MSI registra em Uninstall\{ProductCode} (não em Uninstall\Suporte); o app lê InstallState (windows.rs, get_valid_subkey)
+          $app = @(Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq "Suporte" -and $_.WindowsInstaller -eq 1 }) | Select-Object -First 1
+          $estado = Get-ItemProperty "HKLM:\SOFTWARE\Suporte\InstallState\Suporte" -ErrorAction SilentlyContinue
+          "Aplicativos instalados (MSI): $($app.DisplayName) $($app.DisplayVersion); InstallState WindowsInstaller=$($estado.WindowsInstaller)"
+          if (-not $app) { $erros += "sem entrada do MSI 'Suporte' em Aplicativos instalados" }
+          if ($estado.WindowsInstaller -ne 1) { $erros += "InstallState: WindowsInstaller não é 1" }
+          $esperada = (Get-Content "$env:GITHUB_WORKSPACE\teste\versao" -ErrorAction SilentlyContinue | Select-Object -First 1)
+          if (-not $esperada) { $erros += "teste/versao não existe ou está vazio" }
+          else {
+            $esperada = $esperada.Trim()
+            $vExe = if (Test-Path $exe) { "$((Get-Item $exe).VersionInfo.ProductVersion)" } else { "" }
+            foreach ($v in @(@("Aplicativos instalados", "$($app.DisplayVersion)"), @("executável", $vExe))) {
+              # o MSI tem uma 4ª parte (1.5.5.<minutos>): comparar só as três primeiras
+              if (((($v[1] -split '\+')[0].Trim() -split '\.') | Select-Object -First 3) -join '.' -ne $esperada) { $erros += "versão em $($v[0]) é '$($v[1])' (esperada $esperada)" }
+            }
+          }
+          if (Test-Path $exe) {
+            foreach ($par in @(@("allow-numeric-one-time-password", "Y"), @("temporary-password-length", "8"))) {
+              $v = (& $exe --option $par[0] 2>&1 | Out-String).Trim(); "$($par[0]): $v"
+              if ($v -ne $par[1]) { $erros += "$($par[0])=$v (esperado $($par[1]))" }
+            }
+          }
+          if ($erros) { $erros | ForEach-Object { "::error::$_" }; throw "instalação por MSI" }
+
+      - name: Cópia baixada abre o instalado
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Print($nome) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$env:RUNNER_TEMP\prints\$nome.png"); "print: $nome"
+          }
+          function Processos { @(Get-CimInstance Win32_Process -Filter "Name='Suporte.exe'") }
+          function Janelas { @(Processos | Where-Object { -not ($_.CommandLine -replace '^\s*("[^"]*"|.*?\.exe)', '').Trim() }) }
+          function Fechar { Janelas | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
+          $svc = Get-Service -Name "Suporte" -ErrorAction SilentlyContinue
+          if (-not $svc -or $svc.Status -ne "Running") { "::error::serviço fora do ar"; throw "cópia baixada" }
+          Fechar; Start-Sleep 3
+          $copia = "$env:LOCALAPPDATA\suporte\*"
+          Start-Process "$env:RUNNER_TEMP\dl\assist-suporte.exe"
+          $limite = (Get-Date).AddSeconds(40)
+          do { Start-Sleep 2; $inst = @(Janelas | Where-Object { $_.ExecutablePath -like "$env:ProgramFiles\Suporte\*" }) } while (-not $inst -and (Get-Date) -lt $limite)
+          Start-Sleep 10
+          Print "msi-copia-baixada"
+          $inst = @(Janelas | Where-Object { $_.ExecutablePath -like "$env:ProgramFiles\Suporte\*" })
+          $sobras = @(Processos | Where-Object { $_.ExecutablePath -like $copia })
+          Processos | ForEach-Object { "processo: $($_.ExecutablePath) | $($_.CommandLine)" }
+          Fechar
+          if (-not $inst) { "::error::o app instalado não abriu em 40 s"; throw "cópia baixada" }
+          if ($sobras) { "::error::a cópia baixada continuou rodando de %LOCALAPPDATA%\suporte"; throw "cópia baixada" }
+          "cópia baixada abriu o instalado"
+
+      - name: Guardar prints e log do MSI
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prints-windows-msi
+          path: |
+            ${{ runner.temp }}/prints/*.png
+            ${{ runner.temp }}/msi.log
           retention-days: 3
 
   macos:
@@ -178,6 +384,13 @@ jobs:
               cfg=$(base64 --decode < "$app/Contents/Resources/custom_.txt")
               jq -e '((.["override-settings"]["allow-remote-config-modification"] // .["default-settings"]["allow-remote-config-modification"]) == "Y")' <<< "$cfg" >/dev/null && echo "Suporte: modificação remota de configuração liberada (Y)" || err "Suporte: allow-remote-config-modification efetivo não é Y"
               jq -e '((.["override-settings"]["allow-remote-cm-modification"] // .["default-settings"]["allow-remote-cm-modification"] // "N") != "Y")' <<< "$cfg" >/dev/null && echo "Suporte: allow-remote-cm-modification desligada" || err "Suporte: allow-remote-cm-modification ligada (Y)"
+              for op in allow-numeric-one-time-password=Y temporary-password-length=8 stop-service=N; do
+                if jq -e --arg k "${op%=*}" --arg v "${op#*=}" '((.["override-settings"][$k] // .["default-settings"][$k]) == $v)' <<< "$cfg" >/dev/null; then echo "Suporte: $op"; else err "Suporte: ${op%=*} efetivo não é ${op#*=}"; fi
+              done
+              if jq -e '[.. | objects | has("api-server")] | any | not' <<< "$cfg" >/dev/null; then echo "Suporte: sem api-server"; else err "Suporte: config tem api-server (o app que recebe acesso não pode ter)"; fi
+            else
+              cfg=$(base64 --decode < "$app/Contents/Resources/custom_.txt")
+              if jq -e '.["override-settings"]["api-server"] == "https://rd.assist.com.br"' <<< "$cfg" >/dev/null; then echo "$nome: api-server no override"; else err "$nome: override api-server não é https://rd.assist.com.br"; fi
             fi
             cp -R "$app" /Applications/; hdiutil detach "/tmp/m-$nome" -quiet
           done
@@ -215,9 +428,17 @@ jobs:
           cfg=$(base64 --decode <<< "$cfg_b64")
           jq -e '((.["override-settings"]["allow-remote-config-modification"] // .["default-settings"]["allow-remote-config-modification"]) == "Y")' <<< "$cfg" >/dev/null && echo "deb: modificação remota de configuração liberada (Y)" || err "deb: allow-remote-config-modification efetivo não é Y"
           jq -e '((.["override-settings"]["allow-remote-cm-modification"] // .["default-settings"]["allow-remote-cm-modification"] // "N") != "Y")' <<< "$cfg" >/dev/null && echo "deb: allow-remote-cm-modification desligada" || err "deb: allow-remote-cm-modification ligada (Y)"
+          for op in allow-numeric-one-time-password=Y temporary-password-length=8 stop-service=N; do
+            if jq -e --arg k "${op%=*}" --arg v "${op#*=}" '((.["override-settings"][$k] // .["default-settings"][$k]) == $v)' <<< "$cfg" >/dev/null; then echo "deb: $op"; else err "deb: ${op%=*} efetivo não é ${op#*=}"; fi
+          done
+          if jq -e '[.. | objects | has("api-server")] | any | not' <<< "$cfg" >/dev/null; then echo "deb: sem api-server"; else err "deb: config tem api-server (o app que recebe acesso não pode ter)"; fi
+          [ -z "$deb" ] && err "deb: não deu para listar o pacote"
+          grep -q libdrmtap <<< "$deb" && err "deb traz libdrmtap" || echo "deb: sem libdrmtap"
           sudo apt-get update -qq >/dev/null   # índice da imagem fica velho: sem isso as dependências do .deb dão 404
           sudo apt-get install -y -qq rpm xvfb >/dev/null
           rpml=$(rpm -qlp assist-suporte-x86_64.rpm 2>/dev/null); grep -q "/usr/share/suporte/custom_.txt" <<< "$rpml" && echo "rpm: custom_.txt ao lado do executável" || err "rpm sem /usr/share/suporte/custom_.txt"
+          [ -z "$rpml" ] && err "rpm: não deu para listar o pacote"
+          grep -q libdrmtap <<< "$rpml" && err "rpm traz libdrmtap" || echo "rpm: sem libdrmtap"
           sudo apt-get install -y -qq ./assist-suporte-x86_64.deb >/dev/null || err "deb não instalou"
           bin=$(dpkg -L suporte | grep -E "/usr/share/suporte/suporte$" | head -1); echo "executável: $bin"
           timeout 30 xvfb-run -a "$bin" >/dev/null 2>&1 || true
