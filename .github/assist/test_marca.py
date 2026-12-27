@@ -212,6 +212,17 @@ class MarcaTest(unittest.TestCase):
         self.assertIn("exit 1", passo)
         self.assertNotIn("continue-on-error", passo)
 
+    def test_icone_da_barra_no_mac(self):
+        antes = self.ler("src/tray.rs").replace("\r\n", "\n").splitlines()
+        self.aplicado()
+        depois = self.ler("src/tray.rs").replace("\r\n", "\n").splitlines()
+        self.assertEqual(depois[-1], marca.MARCA)
+        mudou = [(a, d) for a, d in zip(antes, depois) if a != d]
+        self.assertEqual(len(antes) + 1, len(depois))
+        self.assertEqual([d.strip() for _, d in mudou], ['let path = path.join("../Resources/mac-tray.png");'])
+        i = depois.index(mudou[0][1])
+        self.assertEqual(depois[i - 1].strip(), '#[cfg(target_os = "macos")]')
+
     def conferir_textos(self):
         pt = "Digite a senha que aparece na tela do cliente"
         de_novo = "A senha muda depois de cada acesso. Confira com o cliente e tente de novo."

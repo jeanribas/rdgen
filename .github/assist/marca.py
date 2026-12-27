@@ -110,6 +110,17 @@ SESSION_RS = [
     ),
 ]
 
+# Mac: o icone da barra de menus e o desenho "template" que a receita grava em Resources (o icone do app tem placa
+# opaca e virava um bloco). So o caminho dentro do cfg(target_os = "macos"): Windows e Linux nao mudam.
+TRAY_RS = [
+    t(
+        '    #[cfg(target_os = "macos")]\n'
+        '    let path = path.join("../Frameworks/App.framework/Resources/flutter_assets/assets/icon.png");\n',
+        '    #[cfg(target_os = "macos")]\n'
+        '    let path = path.join("../Resources/mac-tray.png");\n',
+    ),
+]
+
 # A3: textos da janela de senha do tecnico.
 _SENHA = "verify_rustdesk_password_tip"
 _DE_NOVO = "Do you want to enter again?"
@@ -301,6 +312,7 @@ def plano():
         "src/common.rs": COMMON_RS,
         "src/core_main.rs": CORE_MAIN_RS,
         "src/ui_session_interface.rs": SESSION_RS,
+        "src/tray.rs": TRAY_RS,
     }
     arquivos.update(LANGS)
     arquivos.update(CORES)
