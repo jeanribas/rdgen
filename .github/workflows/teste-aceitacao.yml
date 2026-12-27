@@ -356,7 +356,7 @@ jobs:
           retention-days: 3
 
   macos:
-    runs-on: macos-15
+    runs-on: macos-26   # a macos-15 costuma ficar sem Mac livre (27/12)
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
