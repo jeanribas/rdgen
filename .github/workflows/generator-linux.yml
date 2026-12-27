@@ -123,6 +123,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y imagemagick
 
+      - name: Guardar os remendos da ASSIST
+        shell: bash
+        run: cp -r .github/assist "$RUNNER_TEMP/assist"
+
       - name: Checkout source code
         if: ${{ env.VERSION != 'master' }}
         uses: actions/checkout@v4
@@ -254,6 +258,10 @@ jobs:
           sed -i -e 's|FileDescription = "RustDesk Remote Desktop"|FileDescription = "${{ env.appname }}"|' ./libs/portable/Cargo.toml
           sed -i -e 's|OriginalFilename = "rustdesk.exe"|OriginalFilename = "${{ env.appname }}.exe"|' ./libs/portable/Cargo.toml
           sed -i -e 's|const APP_PREFIX: \&str = "rustdesk";|const APP_PREFIX: \&str = "${{ env.appname }}";|' ./libs/portable/src/main.rs
+          # ASSIST: "Desenvolvido por <empresa>", e nao o nome do app; antes da troca geral
+          if [ ! -z "${{ env.compname }}" ]; then
+            find ./src/lang -name "*.rs" -exec sed -i '/powered_by_me/s|RustDesk|${{ env.compname }}|g' {} \;
+          fi
           find ./src/lang -name "*.rs" -exec sed -i -e 's|RustDesk|${{ env.appname }}|' {} \;
           sed -i -e '/-p tmpdeb\/usr\/lib\/rustdesk/d' ./build.py
 
@@ -330,9 +338,12 @@ jobs:
           retry_wait_seconds: 15
           shell: bash
           command: |
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/allowCustom.py
+            wget https://raw.githubusercontent.com/bryangerlach/rdgen/41780733740eb87ba450e85ce5bcbb63a40ae458/.github/patches/allowCustom.py
             python allowCustom.py
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/removeSetupServerTip.diff
+            # ASSIST: conferir antes de compilar que o app vai ler custom_.txt sem checar assinatura
+            grep -q 'custom_.txt' src/common.rs || { echo "::error::allowCustom.py nao trocou custom.txt"; exit 1; }
+            if grep -q '5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM=' src/common.rs; then echo "::error::checagem de assinatura do custom ainda presente"; exit 1; fi
+            wget https://raw.githubusercontent.com/bryangerlach/rdgen/41780733740eb87ba450e85ce5bcbb63a40ae458/.github/patches/removeSetupServerTip.diff
             git apply removeSetupServerTip.diff
             # sed -i '/intl:/a \ \ archive: ^3.6.1' ./flutter/pubspec.yaml
             echo -n '${{ env.custom }}' > ./custom_.txt
@@ -379,7 +390,7 @@ jobs:
           retry_wait_seconds: 15
           shell: bash
           command: |
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/xoffline.diff
+            wget https://raw.githubusercontent.com/bryangerlach/rdgen/41780733740eb87ba450e85ce5bcbb63a40ae458/.github/patches/xoffline.diff
             git apply xoffline.diff
 
       - name: hide-cm
@@ -391,7 +402,7 @@ jobs:
           retry_wait_seconds: 15
           shell: bash
           command: |
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/hidecm.diff
+            wget https://raw.githubusercontent.com/bryangerlach/rdgen/41780733740eb87ba450e85ce5bcbb63a40ae458/.github/patches/hidecm.diff
             git apply hidecm.diff
         
       - name: removeNewVersionNotif
@@ -399,7 +410,10 @@ jobs:
         if: env.removeNewVersionNotif == 'true'
         run: | 
           sed -i -e 's|updateUrl.isNotEmpty|false|' ./flutter/lib/desktop/pages/desktop_home_page.dart
-          sed -i '/let (request, url) =/,/Ok(())/{/Ok(())/!d}' ./src/common.rs
+
+      - name: Remendos da ASSIST (marca.py)
+        shell: bash
+        run: python3 "$RUNNER_TEMP/assist/marca.py" --raiz .
 
       - name: Restore bridge files
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
@@ -627,7 +641,9 @@ jobs:
                 done
             fi
 
-            python3 ./build.py --flutter --skip-cargo
+            # ASSIST: a captura direta do video (drm) nao passa pelo aceite do Wayland; fica fora de proposito
+            NODRM=""; if grep -q -- '--no-drm' build.py; then NODRM="--no-drm"; fi
+            python3 ./build.py --flutter --skip-cargo $NODRM
             for name in *.deb; do
               # ASSIST: o config tem que estar ao lado do executável dentro do pacote.
               dpkg-deb -c "$name" | grep -q "usr/share/$APPDIR/custom_.txt" || { echo "::error::custom_.txt fora de /usr/share/$APPDIR no $name"; exit 1; }
@@ -669,6 +685,17 @@ jobs:
             for name in *.rpm; do
                 mv "$name" /workspace/output/"${{ env.filename }}-suse-${{ matrix.job.arch }}.rpm"
             done
+
+            # ASSIST: nenhum pacote x86_64 pode levar a captura direta do video
+            if [ "${{ matrix.job.arch }}" = "x86_64" ]; then
+              for p in /workspace/output/*.deb /workspace/output/*.rpm; do
+                case "$p" in
+                  *.deb) lista=$(dpkg-deb -c "$p") || { echo "::error::nao deu para listar $p"; exit 1; } ;;
+                  *) lista=$(rpm -qlp "$p") || { echo "::error::nao deu para listar $p"; exit 1; } ;;
+                esac
+                case "$lista" in *libdrmtap*) echo "::error::$p trouxe libdrmtap"; exit 1 ;; esac
+              done
+            fi
 
       # only x86_64 for arch since we can not find newest arm64 docker image to build
       # old arch image does not make sense for arch since it is "arch" which always update to date
@@ -1007,9 +1034,9 @@ jobs:
           retry_wait_seconds: 15
           shell: bash
           command: |
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/allowCustom.py
+            wget https://raw.githubusercontent.com/bryangerlach/rdgen/41780733740eb87ba450e85ce5bcbb63a40ae458/.github/patches/allowCustom.py
             python allowCustom.py
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/removeSetupServerTip.diff
+            wget https://raw.githubusercontent.com/bryangerlach/rdgen/41780733740eb87ba450e85ce5bcbb63a40ae458/.github/patches/removeSetupServerTip.diff
             git apply removeSetupServerTip.diff
             echo -n '${{ env.custom }}' > ./custom_.txt
           
@@ -1055,7 +1082,7 @@ jobs:
           retry_wait_seconds: 15
           shell: bash
           command: |
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/xoffline.diff
+            wget https://raw.githubusercontent.com/bryangerlach/rdgen/41780733740eb87ba450e85ce5bcbb63a40ae458/.github/patches/xoffline.diff
             git apply xoffline.diff
 
       - name: hide-cm
@@ -1067,7 +1094,7 @@ jobs:
           retry_wait_seconds: 15
           shell: bash
           command: |
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/hidecm.diff
+            wget https://raw.githubusercontent.com/bryangerlach/rdgen/41780733740eb87ba450e85ce5bcbb63a40ae458/.github/patches/hidecm.diff
             git apply hidecm.diff
         
       - name: removeNewVersionNotif

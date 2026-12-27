@@ -106,6 +106,10 @@ jobs:
             core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
 
+      - name: Guardar os remendos da ASSIST
+        shell: bash
+        run: cp -r .github/assist "$RUNNER_TEMP/assist"
+
       - name: Checkout source code
         if: ${{ env.VERSION != 'master' }}
         uses: actions/checkout@v4
@@ -173,6 +177,10 @@ jobs:
           # Update Podfile - keep the target as 'Runner'
           sed -i '' -e 's/target '"'"'Runner'"'"' do/target '"'"'Runner'"'"' do/' ./flutter/macos/Podfile
 
+          # ASSIST: "Desenvolvido por <empresa>", e nao o nome do app; antes da troca geral
+          if [ ! -z "${{ env.compname }}" ]; then
+            find ./src/lang -name "*.rs" -exec sed -i '' '/powered_by_me/s|RustDesk|${{ env.compname }}|g' {} \;
+          fi
           find ./src/lang -name "*.rs" -exec sed -i '' -e 's|RustDesk|${{ env.appname }}|' {} \;
           sed -i '' -e 's|RustDesk|${{ env.appname }}|' ./src/lang/nl.rs
            
@@ -270,14 +278,14 @@ jobs:
           retry_wait_seconds: 15
           shell: bash
           command: |
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/allowCustom.py
+            wget https://raw.githubusercontent.com/bryangerlach/rdgen/41780733740eb87ba450e85ce5bcbb63a40ae458/.github/patches/allowCustom.py
             python allowCustom.py
             # ASSIST: conferir antes de compilar que o app vai ler custom_.txt sem checar assinatura
             # e de onde: no RustDesk 1.5.0 o macOS lê de Contents/Resources (../Resources).
             grep -q 'custom_.txt' src/common.rs || { echo "::error::allowCustom.py não trocou custom.txt"; exit 1; }
             if grep -q '5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM=' src/common.rs; then echo "::error::checagem de assinatura do custom ainda presente"; exit 1; fi
             grep -q '"../Resources"' src/common.rs || { echo "::error::load_custom_client não lê mais de ../Resources; revisar o passo de embutir"; exit 1; }
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/removeSetupServerTip.diff
+            wget https://raw.githubusercontent.com/bryangerlach/rdgen/41780733740eb87ba450e85ce5bcbb63a40ae458/.github/patches/removeSetupServerTip.diff
             git apply removeSetupServerTip.diff
             # sed -i '/intl:/a \ \ archive: ^3.6.1' ./flutter/pubspec.yaml
           
@@ -298,6 +306,7 @@ jobs:
           # NASM 3.x is a complete rewrite with incompatible CLI options and removed features.
           # aom and other multimedia libraries require NASM 2.x for x86/x86_64 assembly.
           wget https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+          echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c - || { echo "::error::sha256 diferente: nasm"; exit 1; }
           unzip nasm-2.16.03-macosx.zip
           sudo cp nasm-2.16.03/nasm /usr/local/bin/nasm
           nasm --version
@@ -494,14 +503,14 @@ jobs:
         continue-on-error: true
         if: env.xOffline == 'true'
         run: |
-          wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/xoffline.diff
+          wget https://raw.githubusercontent.com/bryangerlach/rdgen/41780733740eb87ba450e85ce5bcbb63a40ae458/.github/patches/xoffline.diff
           git apply xoffline.diff
 
       - name: hide-cm
         continue-on-error: true
         if: env.hidecm == 'true'
         run: |
-          wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/hidecm.diff
+          wget https://raw.githubusercontent.com/bryangerlach/rdgen/41780733740eb87ba450e85ce5bcbb63a40ae458/.github/patches/hidecm.diff
           git apply hidecm.diff
 
       - name: removeNewVersionNotif
@@ -509,7 +518,10 @@ jobs:
         if: env.removeNewVersionNotif == 'true'
         run: | 
           sed -i -e 's|updateUrl.isNotEmpty|false|' ./flutter/lib/desktop/pages/desktop_home_page.dart
-          sed -i '/let (request, url) =/,/Ok(())/{/Ok(())/!d}' ./src/common.rs
+
+      - name: Remendos da ASSIST (marca.py)
+        shell: bash
+        run: python3 "$RUNNER_TEMP/assist/marca.py" --raiz .
 
       - name: Restore bridge files
         uses: actions/download-artifact@master

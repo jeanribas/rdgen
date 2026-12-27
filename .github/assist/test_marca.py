@@ -1,0 +1,244 @@
+"""Testes do marca.py. RUSTDESK_FONTE=<codigo 1.5.5> python -m unittest test_marca"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(AQUI, "marca.py")
+sys.path.insert(0, AQUI)
+import marca  # noqa: E402
+
+FONTE = os.environ.get("RUSTDESK_FONTE", "")
+
+# azuis e rosas que nao podem sobrar em flutter/lib/desktop, flutter/lib/common e common.dart
+PROIBIDOS = re.compile(
+    r"Colors\.(blue|lightBlue|indigo|cyan|pink)"
+    r"|0x[0-9a-fA-F]{2}(0071FF|2C8CFF|2F65BA|0C6AF6|0583EA|0697EA|00B6F0|00BFE1|AD448E)"
+    r"|fromARGB\(\s*\d+,\s*(226,\s*66,\s*188|244,\s*114,\s*124|198,\s*86,\s*157|247,\s*205,\s*232"
+    r"|162,\s*203,\s*241|30,\s*65,\s*98)\)",
+    re.IGNORECASE,
+)
+# excecao: nomes de cor que o usuario escolhe para etiquetas do catalogo (str2color2)
+EXCECOES = {'"blue": Colors.blue,', '"cyan": Colors.cyan,', '"indigo": Colors.indigo,',
+            '"pink": Colors.pink[200]!,',
+            # excecao pedida pelo dono (27/12): o cartao Instalar/Permissoes fica com o degrade original
+            'Color.fromARGB(255, 226, 66, 188),', 'Color.fromARGB(255, 244, 114, 124),'}
+
+
+@unittest.skipUnless(FONTE, "defina RUSTDESK_FONTE com o codigo do RustDesk 1.5.5")
+class MarcaTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        for pasta in ("src", "flutter/lib"):
+            shutil.copytree(os.path.join(FONTE, pasta), os.path.join(self.tmp, pasta))
+
+    def rodar(self):
+        return subprocess.run([sys.executable, SCRIPT, "--raiz", self.tmp], capture_output=True, text=True)
+
+    def ler(self, rel):
+        with open(os.path.join(self.tmp, rel), encoding="utf-8", newline="") as f:
+            return f.read()
+
+    def gravar(self, rel, texto):
+        with open(os.path.join(self.tmp, rel), "w", encoding="utf-8", newline="") as f:
+            f.write(texto)
+
+    def foto(self):
+        return {rel: self.ler(rel) for rel in marca.plano()}
+
+    def aplicado(self):
+        r = self.rodar()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_aplica_e_segunda_vez_nao_muda(self):
+        antes = self.foto()
+        self.aplicado()
+        depois = self.foto()
+        self.assertTrue(all(antes[k] != depois[k] for k in antes))
+        self.aplicado()
+        self.assertEqual(depois, self.foto())
+
+    def test_crlf_preservado(self):
+        rel = "src/core_main.rs"
+        self.gravar(rel, self.ler(rel).replace("\r\n", "\n").replace("\n", "\r\n"))
+        self.aplicado()
+        texto = self.ler(rel)
+        self.assertEqual(texto.count("\n"), texto.count("\r\n"))
+
+    def sem_ancora(self, rel, ancora):
+        texto = self.ler(rel)
+        self.assertIn(ancora, texto)
+        self.gravar(rel, texto.replace(ancora, "// removida"))
+        antes = self.foto()
+        r = self.rodar()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("::error::marca.py: " + rel, r.stdout)
+        self.assertEqual(antes, self.foto())
+
+    def test_ancora_removida_nao_grava_nada(self):
+        self.sem_ancora("flutter/lib/desktop/widgets/update_progress.dart",
+                        "AlwaysStoppedAnimation<Color>(Colors.blue),")
+
+    def test_ancora_do_token_removida(self):
+        self.sem_ancora("src/ui_session_interface.rs",
+                        '    let token = LocalConfig::get_option("access_token");\n')
+
+    def test_contagem_diferente_falha(self):
+        rel = "flutter/lib/desktop/widgets/update_progress.dart"
+        self.gravar(rel, self.ler(rel) + "\n// AlwaysStoppedAnimation<Color>(Colors.blue),\n")
+        antes = self.foto()
+        self.assertEqual(self.rodar().returncode, 1)
+        self.assertEqual(antes, self.foto())
+
+    def test_token_do_login(self):
+        self.aplicado()
+        texto = self.ler("src/ui_session_interface.rs")
+        self.assertIn("    let token = String::new(); // ASSIST:", texto)
+        self.assertNotIn('let token = LocalConfig::get_option("access_token");', texto)
+        self.assertEqual(texto.count('if LocalConfig::get_option("access_token").is_empty() {'), 1)
+
+    def test_sem_azul_nem_rosa(self):
+        self.aplicado()
+        lib = os.path.join(self.tmp, "flutter", "lib")
+        arquivos = [os.path.join(lib, "common.dart")]
+        for pasta in ("desktop", "common"):
+            for raiz, _, nomes in os.walk(os.path.join(lib, pasta)):
+                arquivos += [os.path.join(raiz, n) for n in nomes if n.endswith(".dart")]
+        sobras = []
+        for caminho in arquivos:
+            with open(caminho, encoding="utf-8") as f:
+                for n, linha in enumerate(f, 1):
+                    if PROIBIDOS.search(linha) and linha.strip() not in EXCECOES:
+                        sobras.append("%s:%d %s" % (os.path.relpath(caminho, lib), n, linha.strip()))
+        self.assertEqual(sobras, [])
+
+    def test_cartao_instalar_mantem_o_degrade(self):
+        self.aplicado()
+        texto = self.ler("flutter/lib/desktop/pages/desktop_home_page.dart").replace("\r\n", "\n")
+        self.assertRegex(texto, r"gradient: LinearGradient\(\s*begin: Alignment\.centerLeft,\s*end: Alignment\.centerRight,"
+                                r"\s*colors: \[\s*Color\.fromARGB\(255, 226, 66, 188\),"
+                                r"\s*Color\.fromARGB\(255, 244, 114, 124\),")
+
+    def test_atualizacao_desligada(self):
+        self.aplicado()
+        texto = self.ler("src/common.rs")
+        corpo = texto.split("pub async fn do_check_software_update() -> hbb_common::ResultType<()> {\n")[1]
+        self.assertTrue(corpo.startswith("    return Ok(()); // ASSIST:"))
+        for nome in ("get_app_name", "is_rustdesk", "secure_tcp"):
+            self.assertRegex(texto, r"fn %s\b" % nome)
+
+    def test_permissoes_da_janela_de_aceite(self):
+        self.aplicado()
+        texto = self.ler("flutter/lib/desktop/pages/server_page.dart")
+        m = re.search(r"color: enabled\s*\? \(canModify \? ([\w.\[\]]+) : [^\n]*\)\s*: ([\w.\[\]]+),", texto)
+        self.assertIsNotNone(m)
+        ligado, desligado = m.groups()
+        self.assertEqual((ligado, desligado), ("MyTheme.accent", "Colors.grey[700]"))
+        self.assertIn("accent = Color(0xFFE04E00);", self.ler("flutter/lib/common.dart"))
+
+    def test_barra_da_sessao(self):
+        self.aplicado()
+        barra = self.ler("flutter/lib/desktop/widgets/remote_toolbar.dart")
+        cor = dict(re.findall(r"static (?:const )?Color (\w+) = ([^;]+);", barra))
+        self.assertEqual(cor["blueColor"], "MyTheme.accent")
+        self.assertEqual(cor["hoverBlueColor"], "Color(0xFFC24100)")
+        self.assertEqual(cor["redColor"], "Color(0xFFB42318)")
+        self.assertEqual(cor["hoverRedColor"], "Color(0xFF8F1C13)")
+        self.assertNotEqual(cor["blueColor"], cor["inactiveColor"])
+        self.assertNotIn(cor["redColor"], (cor["blueColor"], "Color(0xFFE04E00)"))
+        self.assertNotRegex(barra, r"\bactiveColor\b")
+        self.assertIn("foregroundColor: const WidgetStatePropertyAll(MyTheme.accent),", barra)
+        self.assertNotIn("MyTheme.color(context).drag_indicator", barra)
+        self.assertRegex(barra, r"state\.pin \? _ToolbarTheme\.blueColor : _ToolbarTheme\.inactiveColor")
+        for pagina in ("remote_tab_page", "view_camera_tab_page"):
+            self.assertIn("blueColor = MyTheme.accent;", self.ler("flutter/lib/desktop/pages/%s.dart" % pagina))
+        self.assertIn("button = Color(0xFF5A5F66);", self.ler("flutter/lib/common.dart"))
+
+    def test_titulo_das_configuracoes(self):
+        self.aplicado()
+        texto = self.ler("flutter/lib/desktop/pages/desktop_setting_page.dart").replace("\r\n", "\n")
+        titulo = texto.split("Widget _header(BuildContext context) {")[1].split("return ")[0]
+        self.assertNotRegex(titulo, r"accent|destaque")
+        self.assertIn("color: Theme.of(context).textTheme.titleLarge?.color,", titulo)
+        self.assertIn("fontWeight: FontWeight.bold,", titulo)
+
+    def test_sem_api_no_app_que_so_recebe(self):
+        self.aplicado()
+        texto = self.ler("src/common.rs")
+        corpo = texto.split("pub fn get_api_server(api: String, custom: String) -> String {\n")[1]
+        linhas = [l.strip() for l in corpo.splitlines() if not l.strip().startswith("//")]
+        self.assertEqual(linhas[:2], ["if config::is_incoming_only() {", 'return "".to_owned();'])
+
+    def test_copia_baixada_abre_o_instalado(self):
+        self.aplicado()
+        bloco = self.ler("src/core_main.rs").split("// ASSIST: quem ja tem")[1].split("if !crate::platform::is_installed()")[0]
+        for trecho in ("env_remove(crate::common::PORTABLE_APPNAME_RUNTIME_ENV_KEY)",
+                       '.env("ASSIST_ABRIU_INSTALADO", "1")',
+                       "AllowSetForegroundWindow(child.id() as u32)"):
+            self.assertIn(trecho, bloco)
+
+    def bloco_instalado(self):
+        self.aplicado()
+        return self.ler("src/core_main.rs").split("// ASSIST: quem ja tem")[1].split("if !crate::platform::is_installed()")[0]
+
+    def test_msi_so_no_app_que_recebe_acesso(self):
+        bloco = self.bloco_instalado()
+        self.assertEqual(bloco.count("is_msi_installed"), 1)
+        self.assertRegex(bloco, r"\(!crate::ui_interface::is_installed_lower_version\(\)\s*"
+                                r"\|\| \(config::is_incoming_only\(\)\s*&& crate::platform::is_msi_installed\(\)\.unwrap_or\(false\)\)\)")
+
+    def test_guarda_lida_uma_vez_e_apagada(self):
+        bloco = self.bloco_instalado()
+        self.assertEqual(bloco.count('var_os("ASSIST_ABRIU_INSTALADO")'), 1)
+        ler = bloco.index('let ja_abriu = std::env::var_os("ASSIST_ABRIU_INSTALADO").is_some();')
+        apagar = bloco.index('std::env::remove_var("ASSIST_ABRIU_INSTALADO");')
+        usar = bloco.index("&& !ja_abriu")
+        self.assertTrue(ler < apagar < usar)
+        # tudo dentro do bloco so de Windows/flutter: sem variavel sem uso nos outros sistemas
+        self.assertLess(bloco.index('#[cfg(all(windows, feature = "flutter"))]\n    {'), ler)
+
+    def test_windows_exige_exe_e_msi(self):
+        with open(os.path.join(AQUI, "..", "workflows", "generator-windows.yml"), encoding="utf-8") as f:
+            receita = f.read()
+        depois = receita.split("- name: rename rustdesk.msi to filename.msi")[1]
+        passo = depois.split("- name: Conferir que sairam o .exe e o .msi")[1].split("- name: ")[0]
+        self.assertIn("foreach ($ext in 'exe', 'msi')", passo)
+        self.assertIn("::error::", passo)
+        self.assertIn("exit 1", passo)
+        self.assertNotIn("continue-on-error", passo)
+
+    def conferir_textos(self):
+        pt = "Digite a senha que aparece na tela do cliente"
+        de_novo = "A senha muda depois de cada acesso. Confira com o cliente e tente de novo."
+        for rel in ("src/lang/pt_BR.rs", "src/lang/pt_PT.rs"):
+            texto = self.ler(rel)
+            self.assertIn('("verify_rustdesk_password_tip", "%s"),' % pt, texto)
+            self.assertIn('("Do you want to enter again?", "%s"),' % de_novo, texto)
+        self.assertIn("Enter the password shown on the customer's screen", self.ler("src/lang/en.rs"))
+        es = self.ler("src/lang/es.rs")
+        self.assertIn("Escriba la contraseña que aparece en la pantalla del cliente", es)
+        self.assertIn("La contraseña cambia después de cada acceso.", es)
+
+    def test_textos(self):
+        self.aplicado()
+        self.conferir_textos()
+
+    def test_textos_com_nome_do_app_ja_trocado(self):
+        pasta = os.path.join(self.tmp, "src", "lang")
+        for nome in os.listdir(pasta):
+            if not nome.endswith(".rs"):
+                continue
+            rel = "src/lang/" + nome
+            # o mesmo que sed 's|RustDesk|Suporte|' (primeira ocorrencia de cada linha)
+            self.gravar(rel, "".join(l.replace("RustDesk", "Suporte", 1) for l in self.ler(rel).splitlines(True)))
+        self.aplicado()
+        self.conferir_textos()
+
+
+if __name__ == "__main__":
+    unittest.main()

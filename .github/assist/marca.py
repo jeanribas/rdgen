@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""Remendos da ASSIST sobre o codigo do RustDesk. Uso: python marca.py --raiz <pasta do RustDesk>
+
+Tudo e calculado em memoria e so e gravado se TODAS as ancoras baterem. Cada arquivo gravado leva uma
+linha de marca no fim; arquivo ja marcado e pulado (rodar de novo nao muda nada).
+"""
+import argparse
+import os
+import re
+import sys
+
+MARCA = "// ASSIST-MARCA: remendado por .github/assist/marca.py"
+
+# Cores (card T02): acao e marcado E04E00; destaque C24100 (claro) e FF7A2F (escuro); neutro 5A5F66.
+NEUTRO = "Color(0xFF5A5F66)"
+DESTAQUE = "MyTheme.destaque(context)"
+
+
+def t(velho, novo, vezes=1):
+    """Troca literal com contagem esperada."""
+    return ("texto", velho, novo, vezes)
+
+
+def lang(chave, valor):
+    """Troca so o valor de uma chave de traducao, qualquer que seja o valor atual."""
+    return ("lang", chave, valor, 1)
+
+
+# A1: sem isto o app se trocaria pelo RustDesk oficial.
+COMMON_RS = [
+    t(
+        '#[tokio::main(flavor = "current_thread")]\n'
+        "pub async fn do_check_software_update() -> hbb_common::ResultType<()> {\n",
+        "#[allow(unreachable_code)]\n"
+        '#[tokio::main(flavor = "current_thread")]\n'
+        "pub async fn do_check_software_update() -> hbb_common::ResultType<()> {\n"
+        "    return Ok(()); // ASSIST: app de marca propria nao se atualiza pelo RustDesk oficial\n",
+    ),
+    # quem responde por essa API muda o modo de aceite: o app que so recebe acesso nao fala com nenhuma
+    t(
+        "pub fn get_api_server(api: String, custom: String) -> String {\n",
+        "pub fn get_api_server(api: String, custom: String) -> String {\n"
+        "    // ASSIST: quem responde por essa API muda o modo de aceite; o app que so recebe acesso nao tem nenhuma\n"
+        "    if config::is_incoming_only() {\n"
+        '        return "".to_owned();\n'
+        "    }\n",
+    ),
+]
+
+# A2: copia baixada abre o instalado.
+_ANCORA_QS = (
+    "    #[cfg(windows)]\n"
+    "    if !crate::platform::is_installed()\n"
+    "        && args.is_empty()\n"
+    "        && _is_quick_support\n"
+)
+CORE_MAIN_RS = [
+    t(
+        _ANCORA_QS,
+        """    // ASSIST: quem ja tem o app instalado e abre de novo o arquivo baixado ficava sem senha ("Gerando ..."), porque o
+    // servico so conversa com o programa da pasta dele. Abre o instalado, se ele nao for mais velho que este; mais velho,
+    // fica esta janela, que oferece atualizar. Instalado por MSI abre sempre: o .exe se recusa a atualizar por cima de
+    // MSI e a pessoa ficava numa janela sem senha; quem instala por MSI atualiza por MSI. So no app que recebe acesso:
+    // no do tecnico, a copia mais nova que o MSI instalado continua abrindo sozinha.
+    #[cfg(all(windows, feature = "flutter"))]
+    {
+        // a guarda e lida uma vez e apagada, para nao passar aos filhos do instalado
+        let ja_abriu = std::env::var_os("ASSIST_ABRIU_INSTALADO").is_some();
+        std::env::remove_var("ASSIST_ABRIU_INSTALADO");
+        if args.is_empty()
+            && !click_setup
+            && !_is_elevate
+            && !_is_run_as_system
+            && !std::env::args().any(|a| a == "--noinstall")
+            && !ja_abriu
+            && crate::platform::is_installed()
+            && !crate::platform::is_cur_exe_the_installed()
+            && (!crate::ui_interface::is_installed_lower_version()
+                || (config::is_incoming_only()
+                    && crate::platform::is_msi_installed().unwrap_or(false)))
+        {
+            let (_, _, _, exe) = crate::platform::windows::get_install_info();
+            let mut cmd = std::process::Command::new(&exe);
+            cmd.env_remove(crate::common::PORTABLE_APPNAME_RUNTIME_ENV_KEY)
+                .env("ASSIST_ABRIU_INSTALADO", "1")
+                .env(crate::platform::SET_FOREGROUND_WINDOW, "1");
+            match cmd.spawn() {
+                Ok(child) => {
+                    // como o run_me: deixa a janela do instalado vir para a frente
+                    unsafe { winapi::um::winuser::AllowSetForegroundWindow(child.id() as u32) };
+                    return None;
+                }
+                Err(err) => log::error!("nao abriu o instalado: {err}"),
+            }
+        }
+    }
+"""
+        + _ANCORA_QS,
+    ),
+]
+
+# A6: login do tecnico nao pode travar a conexao. A outra leitura de access_token fica.
+SESSION_RS = [
+    t(
+        '    let token = LocalConfig::get_option("access_token");\n    let key = crate::get_key(false).await;\n',
+        "    // ASSIST: com login, o app espera 18 s por uma troca de chave que o hbbs aberto nunca inicia\n"
+        "    // (client.rs: legacy_secure e secure_tcp) e a conexao falha; o login serve so para o catalogo.\n"
+        "    let token = String::new(); // ASSIST: nao mandar o token do login na conexao\n"
+        "    let key = crate::get_key(false).await;\n",
+    ),
+]
+
+# A3: textos da janela de senha do tecnico.
+_SENHA = "verify_rustdesk_password_tip"
+_DE_NOVO = "Do you want to enter again?"
+_PT_SENHA = "Digite a senha que aparece na tela do cliente"
+_PT_DE_NOVO = "A senha muda depois de cada acesso. Confira com o cliente e tente de novo."
+LANGS = {
+    "src/lang/pt_BR.rs": [lang(_SENHA, _PT_SENHA), lang(_DE_NOVO, _PT_DE_NOVO)],
+    "src/lang/pt_PT.rs": [lang(_SENHA, _PT_SENHA), lang(_DE_NOVO, _PT_DE_NOVO)],
+    "src/lang/en.rs": [lang(_SENHA, "Enter the password shown on the customer's screen")],
+    "src/lang/es.rs": [
+        lang(_SENHA, "Escriba la contraseña que aparece en la pantalla del cliente"),
+        lang(
+            _DE_NOVO,
+            "La contraseña cambia después de cada acceso. Confírmela con el cliente e inténtelo de nuevo.",
+        ),
+    ],
+}
+
+# A4: cores.
+_LIB = "flutter/lib/"
+CORES = {
+    _LIB + "common.dart": [
+        t("accent = Color(0xFF0071FF);", "accent = Color(0xFFE04E00);"),
+        t("accent50 = Color(0x770071FF);", "accent50 = Color(0x77E04E00);"),
+        t("accent80 = Color(0xAA0071FF);", "accent80 = Color(0xAAE04E00);"),
+        t("idColor = Color(0xFF00B6F0);", "idColor = Color(0xFFC24100);"),
+        t("button = Color(0xFF2C8CFF);", "button = Color(0xFF5A5F66);"),
+        t(
+            "  static const Color hoverBorder = Color(0xFF999999);\n",
+            "  static const Color hoverBorder = Color(0xFF999999);\n"
+            "\n"
+            "  // ASSIST: texto e icone de destaque sobre a superficie da tela\n"
+            "  static Color destaque(BuildContext context) =>\n"
+            "      Theme.of(context).brightness == Brightness.dark\n"
+            "          ? const Color(0xFFFF7A2F)\n"
+            "          : const Color(0xFFC24100);\n",
+        ),
+        t(
+            "labelLarge: TextStyle(fontSize: 16.0, color: MyTheme.accent80)),",
+            "labelLarge: TextStyle(fontSize: 16.0, color: Color(0xFFC24100))),",
+        ),
+        t(
+            "        fontWeight: FontWeight.bold,\n        color: accent80,\n",
+            "        fontWeight: FontWeight.bold,\n        color: Color(0xFFFF7A2F),\n",
+        ),
+        t(
+            "primary: Colors.blue, secondary: accent, background: grayBg),",
+            "primary: accent, secondary: accent, background: grayBg),",
+        ),
+        t(
+            "    colorScheme: ColorScheme.dark(\n      primary: Colors.blue,\n",
+            "    colorScheme: ColorScheme.dark(\n      primary: Color(0xFFF06000),\n      onPrimary: Colors.white,\n",
+        ),
+        t(
+            "style: const TextStyle(\n                                          color: MyTheme.accent)))))",
+            "style: TextStyle(\n                                          color: MyTheme.destaque(context))))))",
+        ),
+        t(
+            "      style: const TextStyle(\n        color: Colors.blue,\n        decoration: TextDecoration.underline,\n",
+            "      style: TextStyle(\n"
+            "        color: Get.isDarkMode\n"
+            "            ? const Color(0xFFFF7A2F)\n"
+            "            : const Color(0xFFC24100),\n"
+            "        decoration: TextDecoration.underline,\n",
+        ),
+        t("return Color(0xFFAD448E);", "return MyTheme.accent;"),
+        t("  return Color(0xFF2C8CFF);\n", "  return MyTheme.accent;\n"),
+        t("style: TextStyle(color: MyTheme.accent),", "style: TextStyle(color: MyTheme.destaque(context)),"),
+    ],
+    _LIB + "common/widgets/chat_page.dart": [
+        t("color: MyTheme.accent)\n                      .marginOnly(right: 6),",
+          "color: MyTheme.destaque(context))\n                      .marginOnly(right: 6),"),
+        t("color: MyTheme.accent,\n                        icon: Icons.send_rounded,",
+          "color: MyTheme.destaque(context),\n                        icon: Icons.send_rounded,"),
+        t("Colors.blueGrey,", NEUTRO + ","),
+    ],
+    _LIB + "common/widgets/custom_password.dart": [t("return Colors.blue;", "return Colors.orange;")],
+    _LIB + "common/widgets/dialog.dart": [
+        t("Color.fromARGB(255, 198, 86, 157)),", NEUTRO + "),"),
+        t("Color.fromARGB(255, 247, 205, 232));", "Color(0xFFECECEC));"),
+        t("Icon(Icons.password_rounded, color: MyTheme.accent)", "Icon(Icons.password_rounded, color: " + DESTAQUE + ")", 2),
+        t("Icon(Icons.edit_rounded, color: MyTheme.accent)", "Icon(Icons.edit_rounded, color: " + DESTAQUE + ")"),
+        t("Icon(IconFont.addressBook, color: MyTheme.accent)", "Icon(IconFont.addressBook, color: " + DESTAQUE + ")"),
+        t("Icon(Icons.key, color: MyTheme.accent)", "Icon(Icons.key, color: " + DESTAQUE + ")"),
+    ],
+    _LIB + "common/widgets/my_group.dart": [
+        t("color: MyTheme.accent, size: 19),", "color: " + DESTAQUE + ", size: 19),"),
+    ],
+    _LIB + "common/widgets/oidc_auth_status.dart": [
+        t("? Colors.blue.shade300\n        : Colors.blue.shade800;",
+          "? const Color(0xFFFF7A2F)\n        : const Color(0xFFC24100);"),
+    ],
+    _LIB + "common/widgets/toolbar.dart": [
+        t("foregroundColor: Colors.blue,", "foregroundColor: " + DESTAQUE + ","),
+        t("                  color: MyTheme.accent),\n", "                  color: " + DESTAQUE + "),\n"),
+    ],
+    _LIB + "desktop/pages/desktop_home_page.dart": [
+        t("const borderColor = Color(0xFF2F65BA);", "const borderColor = Color(0xFF5A5F66);"),
+        # barra fina ao lado do ID e da senha
+        t("decoration: const BoxDecoration(color: MyTheme.accent),",
+          "decoration: const BoxDecoration(color: Color(0xFFF06000)),"),
+        t("decoration: BoxDecoration(color: MyTheme.accent),",
+          "decoration: BoxDecoration(color: Color(0xFFF06000)),"),
+        t("Icon(Icons.key, color: MyTheme.accent)", "Icon(Icons.key, color: " + DESTAQUE + ")"),
+        t("Color.fromARGB(255, 198, 86, 157)),", NEUTRO + "),"),
+        t("Color.fromARGB(255, 247, 205, 232));", "Color(0xFFECECEC));"),
+    ],
+    _LIB + "desktop/pages/desktop_setting_page.dart": [
+        t("const Color _accentColor = MyTheme.accent;\n", ""),
+        # titulo do menu lateral: cor normal de texto do tema, em negrito
+        t("      style: const TextStyle(\n        color: _accentColor,\n"
+          "        fontSize: _kTitleFontSize,\n        fontWeight: FontWeight.w400,\n",
+          "      style: TextStyle(\n        color: Theme.of(context).textTheme.titleLarge?.color,\n"
+          "        fontSize: _kTitleFontSize,\n        fontWeight: FontWeight.bold,\n"),
+        t("color: selected ? _accentColor : null", "color: selected ? " + DESTAQUE + " : null", 3),
+        t("leading: Icon(icon, color: _accentColor),", "leading: Icon(icon, color: " + DESTAQUE + "),"),
+        # faixa da tela Sobre
+        t("decoration: const BoxDecoration(color: Color(0xFF2c8cff)),",
+          "decoration: const BoxDecoration(color: Color(0xFF5A5F66)),"),
+    ],
+    _LIB + "desktop/pages/file_manager_page.dart": [
+        t("colorFilter: svgColor(MyTheme.accent)),", "colorFilter: svgColor(" + DESTAQUE + ")),"),
+        # linha marcada continua com a cor de "marcado"
+        t("? MyTheme.button\n                      : Theme.of(context).cardColor,",
+          "? MyTheme.accent\n                      : Theme.of(context).cardColor,"),
+        t("color: MyTheme.button,\n                          width: 1.0,",
+          "color: MyTheme.accent,\n                          width: 1.0,"),
+    ],
+    _LIB + "desktop/pages/server_page.dart": [
+        # cabecalho da janela de aceite: cor lisa
+        t(
+            "        gradient: LinearGradient(\n"
+            "          begin: Alignment.topRight,\n"
+            "          end: Alignment.bottomLeft,\n"
+            "          colors: [\n"
+            "            Color(0xff00bfe1),\n"
+            "            Color(0xff0071ff),\n"
+            "          ],\n"
+            "        ),\n",
+            "        color: Color(0xFF5A5F66),\n",
+        ),
+        t("color: Colors.purple,", "color: MyTheme.button,"),
+    ],
+    _LIB + "desktop/widgets/button.dart": [
+        # botao cheio e acao principal
+        t(": MyTheme.button),\n", ": MyTheme.accent),\n", 4),
+    ],
+    _LIB + "desktop/widgets/remote_toolbar.dart": [
+        t("Colors.blueAccent;", "MyTheme.accent;"),
+        # icones pequenos de mover, tela cheia, minimizar e recolher
+        t("color: MyTheme.color(context).drag_indicator,", "color: MyTheme.accent,"),
+        t("      padding: MaterialStateProperty.all(EdgeInsets.zero),\n    );\n    final isFullscreen",
+          "      padding: MaterialStateProperty.all(EdgeInsets.zero),\n"
+          "      foregroundColor: const WidgetStatePropertyAll(MyTheme.accent),\n"
+          "    );\n    final isFullscreen"),
+        # barra da sessao laranja (icone branco); encerrar em vermelho escuro para nao se confundir
+        t("static const Color blueColor = MyTheme.button;", "static const Color blueColor = MyTheme.accent;"),
+        t("static const Color hoverBlueColor = MyTheme.accent;", "static const Color hoverBlueColor = Color(0xFFC24100);"),
+        t("static const Color redColor = Colors.redAccent;", "static const Color redColor = Color(0xFFB42318);"),
+        t("static const Color hoverRedColor = Colors.red;", "static const Color hoverRedColor = Color(0xFF8F1C13);"),
+        t("{Color hoverColor = _ToolbarTheme.blueColor}) {", "{Color hoverColor = _ToolbarTheme.hoverBlueColor}) {"),
+    ],
+    # marca de selecao dos menus das abas (commonColor)
+    _LIB + "desktop/pages/remote_tab_page.dart": [
+        t("static const Color blueColor = MyTheme.button;", "static const Color blueColor = MyTheme.accent;"),
+    ],
+    _LIB + "desktop/pages/view_camera_tab_page.dart": [
+        t("static const Color blueColor = MyTheme.button;", "static const Color blueColor = MyTheme.accent;"),
+    ],
+    _LIB + "desktop/widgets/tabbar_widget.dart": [
+        t("      selectedTabIconColor: MyTheme.accent,\n      unSelectedTabIconColor: Color.fromARGB(255, 162, 203, 241),",
+          "      selectedTabIconColor: Color(0xFFC24100),\n      unSelectedTabIconColor: Color.fromARGB(255, 154, 160, 166),"),
+        t("      selectedTabIconColor: MyTheme.accent,\n      unSelectedTabIconColor: Color.fromARGB(255, 30, 65, 98),",
+          "      selectedTabIconColor: Color(0xFFFF7A2F),\n      unSelectedTabIconColor: Color(0xFF5A5F66),"),
+    ],
+    _LIB + "desktop/widgets/titlebar_widget.dart": [
+        t("sidebarColor = Color(0xFF0C6AF6);", "sidebarColor = Color(0xFF5A5F66);"),
+        t("backgroundStartColor = Color(0xFF0583EA);", "backgroundStartColor = Color(0xFF5A5F66);"),
+        t("backgroundEndColor = Color(0xFF0697EA);", "backgroundEndColor = Color(0xFF5A5F66);"),
+    ],
+    _LIB + "desktop/widgets/update_progress.dart": [
+        t("AlwaysStoppedAnimation<Color>(Colors.blue),", "AlwaysStoppedAnimation<Color>(MyTheme.accent),"),
+    ],
+}
+
+
+def plano():
+    arquivos = {
+        "src/common.rs": COMMON_RS,
+        "src/core_main.rs": CORE_MAIN_RS,
+        "src/ui_session_interface.rs": SESSION_RS,
+    }
+    arquivos.update(LANGS)
+    arquivos.update(CORES)
+    return arquivos
+
+
+def aplicar(texto, troca):
+    """Devolve (texto novo, erro ou None)."""
+    tipo, velho, novo, vezes = troca
+    if tipo == "lang":
+        padrao = re.compile(r'(\("%s", ")(?:[^"\\\n]|\\.)*("\),)' % re.escape(velho))
+        saida, achou = padrao.subn(lambda m: m.group(1) + novo + m.group(2), texto)
+    else:
+        achou = texto.count(velho)
+        saida = texto.replace(velho, novo)
+    if achou != vezes:
+        return texto, "ancora %r: esperava %d, achou %d" % (velho, vezes, achou)
+    return saida, None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--raiz", required=True)
+    raiz = ap.parse_args().raiz
+
+    gravar = []
+    erros = []
+    for rel, trocas in plano().items():
+        caminho = os.path.join(raiz, *rel.split("/"))
+        try:
+            with open(caminho, "r", encoding="utf-8", newline="") as f:
+                original = f.read()
+        except OSError as e:
+            erros.append((rel, "nao abriu: %s" % e))
+            continue
+        if MARCA in original:
+            continue
+        crlf = "\r\n" in original
+        texto = original.replace("\r\n", "\n") if crlf else original
+        for troca in trocas:
+            texto, erro = aplicar(texto, troca)
+            if erro:
+                erros.append((rel, erro))
+        texto += ("" if texto.endswith("\n") else "\n") + MARCA + "\n"
+        gravar.append((caminho, texto.replace("\n", "\r\n") if crlf else texto))
+
+    if erros:
+        for rel, erro in erros:
+            # o GitHub le a anotacao em uma linha; repr() ja escapa as quebras da ancora
+            print("::error::marca.py: %s: %s" % (rel, erro))
+        return 1
+    for caminho, texto in gravar:
+        with open(caminho, "w", encoding="utf-8", newline="") as f:
+            f.write(texto)
+    print("marca.py: %d arquivo(s) remendado(s)" % len(gravar))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
