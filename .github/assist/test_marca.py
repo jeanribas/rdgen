@@ -19,7 +19,8 @@ PROIBIDOS = re.compile(
     r"Colors\.(blue|lightBlue|indigo|cyan|pink)"
     r"|0x[0-9a-fA-F]{2}(0071FF|2C8CFF|2F65BA|0C6AF6|0583EA|0697EA|00B6F0|00BFE1|AD448E)"
     r"|fromARGB\(\s*\d+,\s*(226,\s*66,\s*188|244,\s*114,\s*124|198,\s*86,\s*157|247,\s*205,\s*232"
-    r"|162,\s*203,\s*241|30,\s*65,\s*98)\)",
+    r"|162,\s*203,\s*241|30,\s*65,\s*98)\)"
+    r"|lightTheme\.primaryColor|Theme\.of\(context\)\.primaryColor",
     re.IGNORECASE,
 )
 # excecao: nomes de cor que o usuario escolhe para etiquetas do catalogo (str2color2)
@@ -106,7 +107,7 @@ class MarcaTest(unittest.TestCase):
         self.aplicado()
         lib = os.path.join(self.tmp, "flutter", "lib")
         arquivos = [os.path.join(lib, "common.dart")]
-        for pasta in ("desktop", "common"):
+        for pasta in ("desktop", "common", "models"):
             for raiz, _, nomes in os.walk(os.path.join(lib, pasta)):
                 arquivos += [os.path.join(raiz, n) for n in nomes if n.endswith(".dart")]
         sobras = []
@@ -222,6 +223,24 @@ class MarcaTest(unittest.TestCase):
         self.assertEqual([d.strip() for _, d in mudou], ['let path = path.join("../Resources/mac-tray.png");'])
         i = depois.index(mudou[0][1])
         self.assertEqual(depois[i - 1].strip(), '#[cfg(target_os = "macos")]')
+
+    def test_olhinho_da_senha(self):
+        self.aplicado()
+        for rel, vezes in (("flutter/lib/common/widgets/dialog.dart", 2),
+                           ("flutter/lib/common/widgets/address_book.dart", 1)):
+            texto = self.ler(rel).replace("\r\n", "\n")
+            self.assertNotIn("primaryColor", texto, rel)
+            self.assertEqual(len(re.findall(r"Icons\.visibility_off,\s*color: MyTheme\.destaque\(context\)\)", texto)),
+                             vezes, rel)
+
+    def test_aviso_da_lista_e_inicial_do_tecnico(self):
+        self.aplicado()
+        self.assertIn("contentColor: MyTheme.button,", self.ler("flutter/lib/models/ab_model.dart"))
+        janela = self.ler("flutter/lib/desktop/pages/server_page.dart")
+        self.assertNotIn("str2color(", janela)
+        self.assertRegex(janela, r"Widget _buildInitialAvatar\(\) \{[^;]*?color: MyTheme\.accent,")
+        # cartoes de maquina continuam com a cor por nome
+        self.assertIn("str2color(", self.ler("flutter/lib/common/widgets/peer_card.dart"))
 
     def conferir_textos(self):
         pt = "Digite a senha que aparece na tela do cliente"

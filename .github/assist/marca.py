@@ -190,6 +190,11 @@ CORES = {
         t("  return Color(0xFF2C8CFF);\n", "  return MyTheme.accent;\n"),
         t("style: TextStyle(color: MyTheme.accent),", "style: TextStyle(color: MyTheme.destaque(context)),"),
     ],
+    _LIB + "common/widgets/address_book.dart": [
+        t("color: MyTheme.lightTheme.primaryColor)", "color: " + DESTAQUE + ")"),
+    ],
+    # aviso da lista de enderecos (texto branco do BotToast por cima)
+    _LIB + "models/ab_model.dart": [t("contentColor: Colors.lightBlue,", "contentColor: MyTheme.button,")],
     _LIB + "common/widgets/chat_page.dart": [
         t("color: MyTheme.accent)\n                      .marginOnly(right: 6),",
           "color: MyTheme.destaque(context))\n                      .marginOnly(right: 6),"),
@@ -199,6 +204,8 @@ CORES = {
     ],
     _LIB + "common/widgets/custom_password.dart": [t("return Colors.blue;", "return Colors.orange;")],
     _LIB + "common/widgets/dialog.dart": [
+        # olhinho da senha: primaryColor do tema claro e o azul padrao do Flutter
+        t("color: MyTheme.lightTheme.primaryColor)", "color: " + DESTAQUE + ")", 2),
         t("Color.fromARGB(255, 198, 86, 157)),", NEUTRO + "),"),
         t("Color.fromARGB(255, 247, 205, 232));", "Color(0xFFECECEC));"),
         t("Icon(Icons.password_rounded, color: MyTheme.accent)", "Icon(Icons.password_rounded, color: " + DESTAQUE + ")", 2),
@@ -250,6 +257,8 @@ CORES = {
           "color: MyTheme.accent,\n                          width: 1.0,"),
     ],
     _LIB + "desktop/pages/server_page.dart": [
+        # quadrado da inicial do tecnico: a cor sorteada pelo nome caia em azul
+        t("color: str2color(client.name),", "color: MyTheme.accent,"),
         # cabecalho da janela de aceite: cor lisa
         t(
             "        gradient: LinearGradient(\n"
