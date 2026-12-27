@@ -110,6 +110,29 @@ SESSION_RS = [
     ),
 ]
 
+# Instalacao antiga + copia baixada: a copia nao fala com o servico da versao anterior, entao a senha nunca chega
+# e o rodape culpava a conexao. As telas passam a dizer que falta atualizar.
+_FIM_LANG = "    ].iter().cloned().collect();\n"
+
+
+def chaves(senha, espera):
+    """Acrescenta as chaves proprias no fim do mapa de um idioma."""
+    return t(
+        _FIM_LANG,
+        '        ("assist-update-to-see-password", "%s"),\n'
+        '        ("assist-waiting-update", "%s"),\n' % (senha, espera) + _FIM_LANG,
+    )
+
+
+_PT_ANTIGA = "Há uma versão antiga instalada neste computador. Atualize para continuar."
+_PT_CHAVES = ("Atualize abaixo para ver a senha", "Esperando a atualização")
+AVISOS = {
+    "src/lang/pt_BR.rs": [lang("Your installation is lower version.", _PT_ANTIGA), chaves(*_PT_CHAVES)],
+    "src/lang/pt_PT.rs": [lang("Your installation is lower version.", _PT_ANTIGA), chaves(*_PT_CHAVES)],
+    "src/lang/en.rs": [chaves("Update below to see the password", "Waiting for the update")],
+    "src/lang/es.rs": [chaves("Actualice abajo para ver la contraseña", "Esperando la actualización")],
+}
+
 # Mac: o icone da barra de menus e o desenho "template" que a receita grava em Resources (o icone do app tem placa
 # opaca e virava um bloco). So o caminho dentro do cfg(target_os = "macos"): Windows e Linux nao mudam.
 TRAY_RS = [
@@ -316,6 +339,72 @@ CORES = {
 }
 
 
+TELAS = {
+    _LIB + "common.dart": [
+        t(
+            "  return bool.hasEnvironment(kEnvPortableExecutable);\n}\n",
+            "  return bool.hasEnvironment(kEnvPortableExecutable);\n}\n"
+            "\n"
+            "// ASSIST: instalado no Windows em versao anterior a esta copia (so le o registro)\n"
+            "bool isInstalledOutdated() =>\n"
+            "    isWindows &&\n"
+            "    bind.mainIsInstalled() &&\n"
+            "    bind.mainIsInstalledLowerVersion();\n",
+        ),
+    ],
+    _LIB + "desktop/pages/desktop_home_page.dart": [
+        t(
+            "  buildPasswordBoard2(BuildContext context, ServerModel model) {\n",
+            "  // ASSIST: com a instalacao antiga a senha nunca chega; no lugar dela vai o aviso\n"
+            "  Widget _passwordUnlessOutdated(Widget password) {\n"
+            "    if (!isInstalledOutdated()) return password;\n"
+            "    return SizedBox(\n"
+            "      height: 34,\n"
+            "      child: Align(\n"
+            "        alignment: Alignment.centerLeft,\n"
+            "        child: Text(translate('assist-update-to-see-password'),\n"
+            "            maxLines: 2, style: TextStyle(fontSize: 15, height: 1.1)),\n"
+            "      ),\n"
+            "    );\n"
+            "  }\n"
+            "\n"
+            "  buildPasswordBoard2(BuildContext context, ServerModel model) {\n",
+        ),
+        # o campo, o duplo clique que copia e os dois icones saem juntos
+        t(
+            "                  Row(\n"
+            "                    children: [\n"
+            "                      Expanded(\n"
+            "                        child: GestureDetector(\n",
+            "                  _passwordUnlessOutdated(Row(\n"
+            "                    children: [\n"
+            "                      Expanded(\n"
+            "                        child: GestureDetector(\n",
+        ),
+        t(
+            "                          onHover: (value) => editHover.value = value,\n"
+            "                        ),\n"
+            "                    ],\n"
+            "                  ),\n",
+            "                          onHover: (value) => editHover.value = value,\n"
+            "                        ),\n"
+            "                    ],\n"
+            "                  )),\n",
+        ),
+        # gerar outra e editar quase sumiam no modo claro
+        t(": Color(0xFFDDDDDD),", ": Color(0xFF8A8F96),", 2),
+    ],
+    _LIB + "desktop/pages/connection_page.dart": [
+        t(
+            '                  ? translate("not_ready_status")\n',
+            "                  ? translate(isInstalledOutdated()\n"
+            '                      ? "assist-waiting-update"\n'
+            '                      : "not_ready_status")\n',
+        ),
+    ],
+}
+
+
 def plano():
     arquivos = {
         "src/common.rs": COMMON_RS,
@@ -325,6 +414,9 @@ def plano():
     }
     arquivos.update(LANGS)
     arquivos.update(CORES)
+    # idiomas e telas que ja tinham trocas: as duas listas valem, na ordem
+    for rel, trocas in list(AVISOS.items()) + list(TELAS.items()):
+        arquivos[rel] = arquivos.get(rel, []) + trocas
     return arquivos
 
 

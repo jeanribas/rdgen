@@ -242,6 +242,46 @@ class MarcaTest(unittest.TestCase):
         # cartoes de maquina continuam com a cor por nome
         self.assertIn("str2color(", self.ler("flutter/lib/common/widgets/peer_card.dart"))
 
+    def test_instalacao_antiga(self):
+        self.aplicado()
+        ler = lambda rel: self.ler(rel).replace("\r\n", "\n")
+        self.assertRegex(ler("flutter/lib/common.dart"),
+                         r"bool isInstalledOutdated\(\) =>\s*isWindows &&\s*bind\.mainIsInstalled\(\) &&"
+                         r"\s*bind\.mainIsInstalledLowerVersion\(\);")
+        tela = ler("flutter/lib/desktop/pages/desktop_home_page.dart")
+        self.assertIn("if (!isInstalledOutdated()) return password;", tela)
+        self.assertIn("translate('assist-update-to-see-password')", tela)
+        quadro = tela.split("buildPasswordBoard2(BuildContext context, ServerModel model) {")[1].split("buildTip(")[0]
+        # campo, duplo clique e icones ficam todos dentro do que o aviso substitui
+        dentro = quadro.split("_passwordUnlessOutdated(Row(")[1].split("                  )),\n")[0]
+        for trecho in ("onDoubleTap", "model.serverPasswd", "workaroundFreezeLinuxMint", "Icons.refresh", "Icons.edit"):
+            self.assertIn(trecho, dentro)
+            self.assertEqual(quadro.count(trecho), dentro.count(trecho), trecho)
+        self.assertNotIn("0xFFDDDDDD", quadro)
+        self.assertEqual(quadro.count("Color(0xFF8A8F96)"), 2)
+        rodape = ler("flutter/lib/desktop/pages/connection_page.dart")
+        self.assertRegex(rodape, r'SvcStatus\.notReady\s*\? translate\(isInstalledOutdated\(\)\s*'
+                                 r'\? "assist-waiting-update"\s*: "not_ready_status"\)')
+        for pronto in ('translate("Service is not running")', 'translate("connecting_status")', "translate('Ready')"):
+            self.assertIn(pronto, rodape)
+
+    def test_textos_da_instalacao_antiga(self):
+        self.aplicado()
+        pt = ("Atualize abaixo para ver a senha", "Esperando a atualização")
+        textos = {"pt_BR": pt, "pt_PT": pt,
+                  "en": ("Update below to see the password", "Waiting for the update"),
+                  "es": ("Actualice abajo para ver la contraseña", "Esperando la actualización")}
+        for idioma, (senha, espera) in textos.items():
+            texto = self.ler("src/lang/%s.rs" % idioma)
+            self.assertEqual(texto.count('("assist-update-to-see-password", "%s"),' % senha), 1, idioma)
+            self.assertEqual(texto.count('("assist-waiting-update", "%s"),' % espera), 1, idioma)
+        antiga = "Há uma versão antiga instalada neste computador. Atualize para continuar."
+        for idioma in ("pt_BR", "pt_PT"):
+            texto = self.ler("src/lang/%s.rs" % idioma)
+            self.assertIn('("Your installation is lower version.", "%s"),' % antiga, texto)
+            self.assertNotIn("versão desatualizada", texto)
+            self.assertNotIn("instalação é de uma versão anterior", texto)
+
     def conferir_textos(self):
         pt = "Digite a senha que aparece na tela do cliente"
         de_novo = "A senha muda depois de cada acesso. Confira com o cliente e tente de novo."
