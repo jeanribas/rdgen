@@ -46,6 +46,7 @@ jobs:
     uses: ./.github/workflows/fetch-encrypted-secrets.yml
     with:
       zip_url_json: ${{ inputs.zip_url }}
+      imagens: true
 
   generate-bridge-linux:
     uses: ./.github/workflows/bridge.yml
@@ -84,6 +85,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: encrypted-secrets-zip
+
+      - name: Trazer as imagens da marca
+        uses: actions/download-artifact@v4
+        with:
+          name: imagens-da-marca
+          path: ${{ runner.temp }}/imagens-da-marca
+
+      - name: Conferir as imagens da marca
+        shell: bash
+        run: |
+          for img in icon.png logo.png logo_dark.png; do
+            test -s "$RUNNER_TEMP/imagens-da-marca/$img" || { echo "::error::falta a imagem da marca $img"; exit 1; }
+          done
 
       - name: Load Secrets
         uses: ./.github/actions/decrypt-secrets
@@ -217,17 +231,13 @@ jobs:
 
       - name: icon stuff
         if: ${{ env.iconlink_url != 'false' }}
-        uses: nick-fields/retry@v3
-        with:
-          timeout_minutes: 5
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: bash
-          command: |
+        # ASSIST: sem -e, como era com a repetição: o último comando decide o resultado
+        shell: bash {0}
+        run: |
             mv ./res/icon.ico ./res/icon.ico.bak
             mv ./res/icon.png ./res/icon.png.bak
             mv ./res/tray-icon.ico ./res/tray-icon.ico.bak
-            wget -O ./res/icon.png ${{ env.iconlink_url }}/get_png?filename=${{ env.iconlink_file }}"&"uuid=${{ env.iconlink_uuid }}
+            cp "$RUNNER_TEMP/imagens-da-marca/icon.png" ./res/icon.png || exit 1
             mv ./res/32x32.png ./res/32x32.png.bak
             mv ./res/64x64.png ./res/64x64.png.bak
             mv ./res/128x128.png ./res/128x128.png.bak
@@ -436,6 +446,7 @@ jobs:
           dockerRunArgs: |
             --volume "${PWD}:/workspace"
             --volume "/opt/artifacts:/opt/artifacts"
+            --volume "${{ runner.temp }}/imagens-da-marca:/imagens-da-marca:ro"
           shell: /bin/bash
           install: |
             apt-get update -y
@@ -576,9 +587,9 @@ jobs:
             mkdir -p "flutter/tmpdeb/usr/share/$APPDIR"
             cp ./custom_.txt "./flutter/tmpdeb/usr/share/$APPDIR/custom_.txt"
             if [[ "${{ env.logolink_url }}" != "false" ]]; then
-              wget -O ./flutter/assets/logo.png ${{ env.logolink_url }}/get_png?filename=${{ env.logolink_file }}"&"uuid=${{ env.logolink_uuid }}
+              cp /imagens-da-marca/logo.png ./flutter/assets/logo.png
               # ASSIST: logo do modo escuro (o app 1.5.0 usa assets/logo_dark.png no tema escuro)
-              wget -O ./flutter/assets/logo_dark.png ${{ env.logolink_url }}/get_png?filename=logo_dark.png"&"uuid=${{ env.logolink_uuid }}
+              cp /imagens-da-marca/logo_dark.png ./flutter/assets/logo_dark.png
             fi
             if [[ "${{ env.iconlink_url }}" != "false" ]]; then
               mv ./flutter/assets/icon.svg ./flutter/assets/icon.svg.bak
@@ -792,6 +803,19 @@ jobs:
         with:
           name: encrypted-secrets-zip
 
+      - name: Trazer as imagens da marca
+        uses: actions/download-artifact@v4
+        with:
+          name: imagens-da-marca
+          path: ${{ runner.temp }}/imagens-da-marca
+
+      - name: Conferir as imagens da marca
+        shell: bash
+        run: |
+          for img in icon.png logo.png logo_dark.png; do
+            test -s "$RUNNER_TEMP/imagens-da-marca/$img" || { echo "::error::falta a imagem da marca $img"; exit 1; }
+          done
+
       - name: Load Secrets
         uses: ./.github/actions/decrypt-secrets
         with:
@@ -917,17 +941,13 @@ jobs:
 
       - name: icon stuff
         if: ${{ env.iconlink_url != 'false' }}
-        uses: nick-fields/retry@v3
-        with:
-          timeout_minutes: 5
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: bash
-          command: |
+        # ASSIST: sem -e, como era com a repetição: o último comando decide o resultado
+        shell: bash {0}
+        run: |
             mv ./res/icon.ico ./res/icon.ico.bak
             mv ./res/icon.png ./res/icon.png.bak
             mv ./res/tray-icon.ico ./res/tray-icon.ico.bak
-            wget -O ./res/icon.png ${{ env.iconlink_url }}/get_png?filename=${{ env.iconlink_file }}"&"uuid=${{ env.iconlink_uuid }}
+            cp "$RUNNER_TEMP/imagens-da-marca/icon.png" ./res/icon.png || exit 1
             mv ./res/32x32.png ./res/32x32.png.bak
             mv ./res/64x64.png ./res/64x64.png.bak
             mv ./res/128x128.png ./res/128x128.png.bak
@@ -1123,6 +1143,7 @@ jobs:
           dockerRunArgs: |
             --volume "${PWD}:/workspace"
             --volume "/opt/artifacts:/opt/artifacts"
+            --volume "${{ runner.temp }}/imagens-da-marca:/imagens-da-marca:ro"
           shell: /bin/bash
           install: |
             apt-get update -y
@@ -1225,9 +1246,9 @@ jobs:
             mkdir -p "flutter/tmpdeb/usr/share/$APPDIR"
             cp ./custom_.txt "./flutter/tmpdeb/usr/share/$APPDIR/custom_.txt"
             if [[ "${{ env.logolink_url }}" != "false" ]]; then
-              wget -O ./flutter/assets/logo.png ${{ env.logolink_url }}/get_png?filename=${{ env.logolink_file }}"&"uuid=${{ env.logolink_uuid }}
+              cp /imagens-da-marca/logo.png ./flutter/assets/logo.png
               # ASSIST: logo do modo escuro (o app 1.5.0 usa assets/logo_dark.png no tema escuro)
-              wget -O ./flutter/assets/logo_dark.png ${{ env.logolink_url }}/get_png?filename=logo_dark.png"&"uuid=${{ env.logolink_uuid }}
+              cp /imagens-da-marca/logo_dark.png ./flutter/assets/logo_dark.png
             fi
             if [[ "${{ env.iconlink_url }}" != "false" ]]; then
               mv ./flutter/assets/icon.svg ./flutter/assets/icon.svg.bak
@@ -1324,6 +1345,19 @@ jobs:
         with:
           name: encrypted-secrets-zip
 
+      - name: Trazer as imagens da marca
+        uses: actions/download-artifact@v4
+        with:
+          name: imagens-da-marca
+          path: ${{ runner.temp }}/imagens-da-marca
+
+      - name: Conferir as imagens da marca
+        shell: bash
+        run: |
+          for img in icon.png logo.png logo_dark.png; do
+            test -s "$RUNNER_TEMP/imagens-da-marca/$img" || { echo "::error::falta a imagem da marca $img"; exit 1; }
+          done
+
       - name: Load Secrets
         uses: ./.github/actions/decrypt-secrets
         with:
@@ -1356,17 +1390,13 @@ jobs:
 
       - name: icon stuff
         if: ${{ env.iconlink_url != 'false' }}
-        uses: nick-fields/retry@v3
-        with:
-          timeout_minutes: 5
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: bash
-          command: |
+        # ASSIST: sem -e, como era com a repetição: o último comando decide o resultado
+        shell: bash {0}
+        run: |
             mv ./res/icon.ico ./res/icon.ico.bak
             mv ./res/icon.png ./res/icon.png.bak
             mv ./res/tray-icon.ico ./res/tray-icon.ico.bak
-            wget -O ./res/icon.png ${{ env.iconlink_url }}/get_png?filename=${{ env.iconlink_file }}"&"uuid=${{ env.iconlink_uuid }}
+            cp "$RUNNER_TEMP/imagens-da-marca/icon.png" ./res/icon.png || exit 1
             mv ./res/32x32.png ./res/32x32.png.bak
             mv ./res/64x64.png ./res/64x64.png.bak
             mv ./res/128x128.png ./res/128x128.png.bak
@@ -1640,4 +1670,6 @@ jobs:
       - name: Delete secrets artifact
         uses: geekyeggo/delete-artifact@v5
         with:
-          name: encrypted-secrets-zip
+          name: |
+            encrypted-secrets-zip
+            imagens-da-marca

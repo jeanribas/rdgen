@@ -46,6 +46,7 @@ jobs:
     uses: ./.github/workflows/fetch-encrypted-secrets.yml
     with:
       zip_url_json: ${{ inputs.zip_url }}
+      imagens: true
 
   generate-bridge:
     uses: ./.github/workflows/bridge.yml
@@ -92,6 +93,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: encrypted-secrets-zip
+
+      - name: Trazer as imagens da marca
+        uses: actions/download-artifact@v4
+        with:
+          name: imagens-da-marca
+          path: ${{ runner.temp }}/imagens-da-marca
+
+      - name: Conferir as imagens da marca
+        shell: bash
+        run: |
+          for img in icon.png logo.png logo_dark.png; do
+            test -s "$RUNNER_TEMP/imagens-da-marca/$img" || { echo "::error::falta a imagem da marca $img"; exit 1; }
+          done
 
       - name: Load Secrets
         uses: ./.github/actions/decrypt-secrets
@@ -455,14 +469,9 @@ jobs:
           
       - name: magick stuff
         if: ${{ env.iconlink_url != 'false' }}
-        uses: nick-fields/retry@v3
-        with:
-          timeout_minutes: 5
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: pwsh
-          command: |
-            Invoke-WebRequest -Uri ${{ env.iconlink_url }}/get_png?filename=${{ env.iconlink_file }}"&"uuid=${{ env.iconlink_uuid }} -OutFile ./res/iconx.png 
+        shell: pwsh
+        run: |
+            Copy-Item "$env:RUNNER_TEMP/imagens-da-marca/icon.png" ./res/iconx.png
             mv ./res/icon.ico ./res/icon.ico.bak
             mv ./res/icon.png ./res/icon.png.bak
             mv ./res/tray-icon.ico ./res/tray-icon.ico.bak
@@ -624,17 +633,11 @@ jobs:
 
       - name: logo stuff
         if: ${{ env.logolink_url != 'false' }}
-        uses: nick-fields/retry@v3
-        with:
-          timeout_minutes: 5
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: pwsh
-          continue_on_error: true
-          command: |
-            Invoke-WebRequest -Uri ${{ env.logolink_url }}/get_png?filename=${{ env.logolink_file }}"&"uuid=${{ env.logolink_uuid }} -OutFile ./rustdesk/data/flutter_assets/assets/logo.png
+        shell: pwsh
+        run: |
+            Copy-Item "$env:RUNNER_TEMP/imagens-da-marca/logo.png" ./rustdesk/data/flutter_assets/assets/logo.png
             # ASSIST: logo do modo escuro (o app 1.5.0 usa assets/logo_dark.png no tema escuro)
-            Invoke-WebRequest -Uri ${{ env.logolink_url }}/get_png?filename=logo_dark.png"&"uuid=${{ env.logolink_uuid }} -OutFile ./rustdesk/data/flutter_assets/assets/logo_dark.png
+            Copy-Item "$env:RUNNER_TEMP/imagens-da-marca/logo_dark.png" ./rustdesk/data/flutter_assets/assets/logo_dark.png
 
       - name: find Runner.res
         # Windows: find Runner.res (compiled from ./flutter/windows/runner/Runner.rc), copy to ./Runner.res
@@ -811,4 +814,6 @@ jobs:
       - name: Delete secrets artifact
         uses: geekyeggo/delete-artifact@v5
         with:
-          name: encrypted-secrets-zip
+          name: |
+            encrypted-secrets-zip
+            imagens-da-marca

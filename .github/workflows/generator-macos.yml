@@ -61,6 +61,7 @@ jobs:
     uses: ./.github/workflows/fetch-encrypted-secrets.yml
     with:
       zip_url_json: ${{ inputs.zip_url }}
+      imagens: true
 
   generate-bridge:
     uses: ./.github/workflows/bridge.yml
@@ -110,6 +111,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: encrypted-secrets-zip
+
+      - name: Trazer as imagens da marca
+        uses: actions/download-artifact@v4
+        with:
+          name: imagens-da-marca
+          path: ${{ runner.temp }}/imagens-da-marca
+
+      - name: Conferir as imagens da marca
+        shell: bash
+        run: |
+          for img in icon.png logo.png logo_dark.png; do
+            test -s "$RUNNER_TEMP/imagens-da-marca/$img" || { echo "::error::falta a imagem da marca $img"; exit 1; }
+          done
 
       - name: Load Secrets
         uses: ./.github/actions/decrypt-secrets
@@ -384,11 +398,7 @@ jobs:
           mkdir -p ./macos/Runner/Assets.xcassets/AppIcon.appiconset
           mkdir -p ./rustdesk/data/flutter_assets/assets
 
-          # Download icon using curl with additional SSL options
-          curl -k -L --tlsv1.2 --proto =https --ssl-reqd \
-            -H "User-Agent: Mozilla/5.0" \
-            "${{ env.iconlink_url }}/get_png?filename=${{ env.iconlink_file }}&uuid=${{ env.iconlink_uuid }}" \
-            -o ./res/icon.png || wget --no-check-certificate -O ./res/icon.png "${{ env.iconlink_url }}/get_png?filename=${{ env.iconlink_file }}&uuid=${{ env.iconlink_uuid }}"
+          cp "$RUNNER_TEMP/imagens-da-marca/icon.png" ./res/icon.png
             
           # Backup existing files (if they exist)
           [ -f "./res/32x32.png" ] && mv ./res/32x32.png ./res/32x32.png.bak
@@ -649,16 +659,10 @@ jobs:
           ASSETS_DIR="$APP/Contents/Frameworks/App.framework/Versions/Current/Resources/flutter_assets/assets"
           [ -d "$ASSETS_DIR" ] || { echo "::error::sem flutter_assets em $APP"; exit 1; }
           mkdir -p "$ASSETS_DIR"
-          curl -k -L --tlsv1.2 --proto =https --ssl-reqd \
-            -H "User-Agent: Mozilla/5.0" \
-            "${{ env.logolink_url }}/get_png?filename=${{ env.logolink_file }}&uuid=${{ env.logolink_uuid }}" \
-            -o "$ASSETS_DIR/logo.png" || \
-          wget --no-check-certificate \
-            -O "$ASSETS_DIR/logo.png" \
-            "${{ env.logolink_url }}/get_png?filename=${{ env.logolink_file }}&uuid=${{ env.logolink_uuid }}"
+          cp "$RUNNER_TEMP/imagens-da-marca/logo.png" "$ASSETS_DIR/logo.png"
           # ASSIST: logo do modo escuro (o app 1.5.0 usa assets/logo_dark.png no tema escuro)
-          curl -fsSL --tlsv1.2 --proto =https "${{ env.logolink_url }}/get_png?filename=logo_dark.png&uuid=${{ env.logolink_uuid }}" -o "$ASSETS_DIR/logo_dark.png"
-          test -s "$ASSETS_DIR/logo_dark.png" || { echo "::error::logo_dark.png não baixado"; exit 1; }
+          cp "$RUNNER_TEMP/imagens-da-marca/logo_dark.png" "$ASSETS_DIR/logo_dark.png"
+          test -s "$ASSETS_DIR/logo_dark.png" || { echo "::error::logo_dark.png não está no app"; exit 1; }
           test -s "$ASSETS_DIR/logo.png" || { echo "::error::logo.png não está no app"; exit 1; }
           ls -l "$ASSETS_DIR"/logo*.png
 
@@ -852,4 +856,6 @@ jobs:
       - name: Delete secrets artifact
         uses: geekyeggo/delete-artifact@v5
         with:
-          name: encrypted-secrets-zip
+          name: |
+            encrypted-secrets-zip
+            imagens-da-marca
