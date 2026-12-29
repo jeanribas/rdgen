@@ -418,6 +418,18 @@ jobs:
         shell: bash
         run: python3 "$RUNNER_TEMP/assist/marca.py" --raiz .
 
+      # ASSIST: sem o desktop-file-utils o comando nao existe, e a ultima linha do script derrubava a instalacao
+      # ("Transaction failed") com o aplicativo ja instalado. Fora do marca.py, cuja linha de marca quebraria o script.
+      - name: Instalacao sem o desktop-file-utils
+        shell: bash
+        run: |
+          for f in res/rpm-flutter.spec res/rpm-flutter-suse.spec res/pacman_install; do
+            sed -i 's/^\([[:space:]]*update-desktop-database\)$/\1 2>\/dev\/null || true/' "$f"
+            if ! grep -q 'update-desktop-database 2>/dev/null || true$' "$f" || grep -q 'update-desktop-database$' "$f"; then
+              echo "::error::nao protegi o update-desktop-database no $f"; exit 1
+            fi
+          done
+
       - name: Restore bridge files
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
         uses: actions/download-artifact@master

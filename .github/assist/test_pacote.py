@@ -37,7 +37,25 @@ def conferencia():
     return trecho("            for p in /workspace/output/*.deb", "            # ASSIST: nenhum pacote x86_64")
 
 
+PACOTES_COM_SCRIPT = SPECS + ("res/pacman_install",)
+
+
+def protecao():
+    passo = job().split("- name: Instalacao sem o desktop-file-utils", 1)[-1].split("run: |\n", 1)[-1].split("\n\n", 1)[0]
+    return textwrap.dedent(passo)
+
+
 class Receita(unittest.TestCase):
+    def test_instalacao_sem_desktop_file_utils_protegida_antes_de_empacotar(self):
+        texto = job()
+        nome = "- name: Instalacao sem o desktop-file-utils"
+        self.assertIn(nome, texto)
+        passo = texto.split(nome, 1)[1].split("- name: ", 1)[0]
+        self.assertNotIn("continue-on-error", passo)
+        self.assertNotIn("\n        if:", passo)
+        self.assertLess(texto.index(nome), texto.index("rpmbuild ./res/rpm-flutter.spec"))
+        self.assertLess(texto.index(nome), texto.index("- name: Build archlinux package"))
+
     def test_numero_entra_antes_de_empacotar(self):
         texto = job()
         self.assertIn('NPACOTE="%s"' % NUMERO, texto)
@@ -79,7 +97,7 @@ class NaFonte(unittest.TestCase):
         self.pasta = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.pasta)
         os.mkdir(os.path.join(self.pasta, "res"))
-        for arquivo in ("build.py", "res/PKGBUILD") + SPECS:
+        for arquivo in ("build.py", "res/PKGBUILD") + PACOTES_COM_SCRIPT:
             shutil.copy(os.path.join(FONTE, arquivo), os.path.join(self.pasta, arquivo))
 
     def rodar(self, script):
@@ -118,6 +136,27 @@ class NaFonte(unittest.TestCase):
         saida = self.rodar(textwrap.dedent(passo))
         self.assertEqual(saida.returncode, 0, saida.stdout + saida.stderr)
         self.assertRegex(self.ler("res/PKGBUILD"), r"(?m)^pkgrel=41$")
+
+    def test_update_desktop_database_nao_derruba_a_instalacao(self):
+        antes = {a: self.ler(a) for a in PACOTES_COM_SCRIPT}
+        saida = self.rodar(protecao())
+        self.assertEqual(saida.returncode, 0, saida.stdout + saida.stderr)
+        for arquivo, linhas in zip(PACOTES_COM_SCRIPT, (2, 2, 3)):
+            depois = self.ler(arquivo)
+            self.assertEqual(len(re.findall(r"(?m)^\s*update-desktop-database 2>/dev/null \|\| true$", depois)), linhas, arquivo)
+            # nada alem dessas linhas muda
+            self.assertEqual(depois.replace(" 2>/dev/null || true\n", "\n"), antes[arquivo], arquivo)
+
+    def test_para_se_a_protecao_nao_pegar(self):
+        for arquivo in PACOTES_COM_SCRIPT:
+            with self.subTest(arquivo=arquivo):
+                self.setUp()
+                texto = self.ler(arquivo).replace("update-desktop-database", "update-desktop-database -q")
+                with open(os.path.join(self.pasta, arquivo), "w", encoding="utf-8") as f:
+                    f.write(texto)
+                saida = self.rodar(protecao())
+                self.assertEqual(saida.returncode, 1, saida.stdout)
+                self.assertIn("::error::", saida.stdout)
 
     def test_conferencia_reprova_o_numero_velho(self):
         saidas = os.path.join(self.pasta, "output")
