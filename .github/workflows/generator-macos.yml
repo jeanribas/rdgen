@@ -130,16 +130,6 @@ jobs:
         with:
           zip_password: ${{ secrets.ZIP_PASSWORD }}
 
-      - name: Finalize and Cleanup zip/json
-        if: always() # Run even if previous steps fail
-        continue-on-error: true
-        uses: fjogeleit/http-request-action@v1
-        with:
-          url: "${{ secrets.GENURL }}/cleanzip"
-          method: 'POST'
-          customHeaders: '{"Content-Type": "application/json"}'
-          data: '{"uuid": "${{ env.uuid }}"}'
-
       - name: Export GitHub Actions cache environment variables
         uses: actions/github-script@v6
         with:
@@ -248,7 +238,6 @@ jobs:
 
       - name: change download link to custom
         if: env.downloadLink != 'https://rustdesk.com/download'
-        continue-on-error: true
         shell: bash
         run: |
           sed -i -e 's|https://rustdesk.com/download|${{ env.downloadLink }}|' ./flutter/lib/desktop/pages/desktop_home_page.dart
@@ -276,7 +265,6 @@ jobs:
           rm ./flutter/temp_dependency.txt 
 
       - name: set server, serverPort, key, and apiserver
-        continue-on-error: true
         shell: bash
         env:
           SERVER_DOMAIN: ${{ env.server }}
@@ -498,7 +486,6 @@ jobs:
       
       - name: ui.rs
         if: ${{ env.iconlink_url != 'false' }}
-        continue-on-error: true
         shell: bash
         run: |
           cp ./src/ui.rs ./src/ui.rs.bak
@@ -534,7 +521,6 @@ jobs:
           git apply hidecm.diff
 
       - name: removeNewVersionNotif
-        continue-on-error: true
         if: env.removeNewVersionNotif == 'true'
         run: | 
           sed -i -e 's|updateUrl.isNotEmpty|false|' ./flutter/lib/desktop/pages/desktop_home_page.dart
@@ -574,6 +560,20 @@ jobs:
       - name: Create MacOS directory structure
         run: |
           mkdir -p ./build/macos/Build/Products/Release/RustDesk.app/Contents/MacOS
+
+      # ASSIST: ultima conferencia antes de compilar. Sem ela o aplicativo pode sair apontando para o servidor
+      # publico do RustDesk com a compilacao verde. Nada de imprimir os valores.
+      - name: Conferir o servidor, a chave e o nome do aplicativo
+        shell: bash
+        env:
+          SERVIDOR: ${{ env.server }}
+          CHAVE: ${{ env.key }}
+          NOME: ${{ env.appname }}
+        run: |
+          falta() { echo "::error::$1 nao esta no codigo que vai compilar"; exit 1; }
+          [ -n "$SERVIDOR" ] && grep -qF "RENDEZVOUS_SERVERS: &[&str] = &[\"$SERVIDOR\"]" libs/hbb_common/src/config.rs || falta "o endereco do servidor"
+          [ -n "$CHAVE" ] && grep -qF "RS_PUB_KEY: &str = \"$CHAVE\"" libs/hbb_common/src/config.rs || falta "a chave do servidor"
+          [ -n "$NOME" ] && grep -qxF "PRODUCT_NAME = $NOME" flutter/macos/Runner/Configs/AppInfo.xcconfig || falta "o nome do aplicativo"
 
       - name: Build rustdesk
         run: |

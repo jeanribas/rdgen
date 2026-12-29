@@ -256,7 +256,6 @@ jobs:
 
       - name: change appname to custom
         if: env.appname != 'rustdesk'
-        continue-on-error: true
         shell: bash
         run: |
           sed -i -e 's|description = "RustDesk Remote Desktop"|description = "${{ env.appname }}"|' ./Cargo.toml
@@ -277,7 +276,6 @@ jobs:
 
       - name: change company name
         if: env.compname != 'Purslane Ltd'
-        continue-on-error: true
         shell: bash
         run: |
           sed -i -e 's|Purslane Tech Pte. Ltd.|${{ env.compname }}|' ./flutter/lib/desktop/pages/desktop_setting_page.dart
@@ -292,7 +290,6 @@ jobs:
           sed -i -e 's|Purslane Ltd|${{ env.compname }}|' ./src/main.rs
           
       - name: set server, serverPort, key, and apiserver
-        continue-on-error: true
         shell: bash
         env:
           SERVER_DOMAIN: ${{ env.server }}
@@ -360,7 +357,6 @@ jobs:
           
       - name: change url to custom
         if: env.urlLink != 'https://rustdesk.com'
-        continue-on-error: true
         shell: bash
         run: |  
           sed -i -e 's|Homepage: https://rustdesk.com|Homepage: ${{ env.urlLink }}|' ./build.py
@@ -373,7 +369,6 @@ jobs:
 
       - name: change download link to custom
         if: env.downloadLink != 'https://rustdesk.com/download'
-        continue-on-error: true
         shell: bash
         run: |
           sed -i -e 's|https://rustdesk.com/download|${{ env.downloadLink }}|' ./flutter/lib/desktop/pages/desktop_home_page.dart
@@ -381,7 +376,6 @@ jobs:
           sed -i -e 's|https://rustdesk.com/download|${{ env.downloadLink }}|' ./src/ui/index.tis
 
       - name: fix connection delay
-        continue-on-error: true
         if: ${{ env.delayFix == 'true' }}
         shell: bash
         run: |
@@ -416,7 +410,6 @@ jobs:
             git apply hidecm.diff
         
       - name: removeNewVersionNotif
-        continue-on-error: true
         if: env.removeNewVersionNotif == 'true'
         run: | 
           sed -i -e 's|updateUrl.isNotEmpty|false|' ./flutter/lib/desktop/pages/desktop_home_page.dart
@@ -431,6 +424,20 @@ jobs:
         with:
           name: bridge-artifact
           path: ./
+
+      # ASSIST: ultima conferencia antes de compilar. Sem ela o aplicativo pode sair apontando para o servidor
+      # publico do RustDesk com a compilacao verde. Nada de imprimir os valores.
+      - name: Conferir o servidor, a chave e o nome do aplicativo
+        shell: bash
+        env:
+          SERVIDOR: ${{ env.server }}
+          CHAVE: ${{ env.key }}
+          NOME: ${{ env.appname }}
+        run: |
+          falta() { echo "::error::$1 nao esta no codigo que vai compilar"; exit 1; }
+          [ -n "$SERVIDOR" ] && grep -qF "RENDEZVOUS_SERVERS: &[&str] = &[\"$SERVIDOR\"]" libs/hbb_common/src/config.rs || falta "o endereco do servidor"
+          [ -n "$CHAVE" ] && grep -qF "RS_PUB_KEY: &str = \"$CHAVE\"" libs/hbb_common/src/config.rs || falta "a chave do servidor"
+          [ -n "$NOME" ] && grep -qF "ProductName = \"$NOME\"" Cargo.toml || falta "o nome do aplicativo"
 
       - uses: rustdesk-org/run-on-arch-action@d3fcfbb632b84cf7f6bc772bfaaa2c2f4f8789a8
         name: Build rustdesk
@@ -652,7 +659,6 @@ jobs:
                 done
             fi
 
-            # ASSIST: a captura direta do video (drm) nao passa pelo aceite do Wayland; fica fora de proposito
             # ASSIST: o numero do pacote so cresce. Com o mesmo 1.5.5, dnf e apt dizem "ja instalado" e nao trocam nada.
             # A versao que o aplicativo mostra continua a mesma.
             NPACOTE="${{ github.run_number }}"
@@ -663,6 +669,7 @@ jobs:
               grep -q "^Release:[[:space:]]*$NPACOTE$" "$spec" || { echo "::error::nao pus o numero do pacote no $spec"; exit 1; }
             done
 
+            # ASSIST: a captura direta do video (drm) nao passa pelo aceite do Wayland; fica fora de proposito
             NODRM=""; if grep -q -- '--no-drm' build.py; then NODRM="--no-drm"; fi
             python3 ./build.py --flutter --skip-cargo $NODRM
             for name in *.deb; do
@@ -747,7 +754,9 @@ jobs:
             sed -i "s/x86_64/aarch64/g" ./res/PKGBUILD
           fi
 
+      # ASSIST: o makepkg pode falhar sem derrubar o .deb e o .rpm: roda na imagem do Arch do dia, por uma acao em @master
       - name: Build archlinux package
+        id: pacote_arch
         continue-on-error: true
         if: matrix.job.arch == 'x86_64' && env.UPLOAD_ARTIFACT == 'true' && env.VERSION != 'master'
         uses: rustdesk-org/arch-makepkg-action@master
@@ -756,11 +765,13 @@ jobs:
           scripts: |
             cd res && HBB=`pwd`/.. FLUTTER=1 makepkg -f
 
+      # ASSIST: se o pacote foi compilado, ele tem de sair: nome que nao bate para a receita
       - name: Rename archlinux package
-        continue-on-error: true
-        if:  matrix.job.arch == 'x86_64' && env.UPLOAD_ARTIFACT == 'true' && env.VERSION != 'master'
+        if: steps.pacote_arch.outcome == 'success'
         run: |
-          cp ./res/rustdesk-${{ env.VERSION }}-${{ github.run_number }}-x86_64.pkg.tar.zst ./output/${{ env.filename }}-${{ matrix.job.arch }}.pkg.tar.zst
+          destino=./output/${{ env.filename }}-${{ matrix.job.arch }}.pkg.tar.zst
+          cp ./res/rustdesk-${{ env.VERSION }}-${{ github.run_number }}-x86_64.pkg.tar.zst "$destino"
+          test -s "$destino" || { echo "::error::o pacote do Arch nao saiu"; exit 1; }
 
       - name: Upload custom client as workflow artifact (ASSIST artifact mode)
         if: ${{ env.rdgen == 'artifact' }}
@@ -1662,16 +1673,6 @@ jobs:
         uses: ./.github/actions/decrypt-secrets
         with:
           zip_password: ${{ secrets.ZIP_PASSWORD }}
-
-      - name: Finalize and Cleanup zip/json
-        if: always() # Run even if previous steps fail
-        continue-on-error: true
-        uses: fjogeleit/http-request-action@v1
-        with:
-          url: "${{ secrets.GENURL }}/cleanzip"
-          method: 'POST'
-          customHeaders: '{"Content-Type": "application/json"}'
-          data: '{"uuid": "${{ env.uuid }}"}'
 
       - name: Set rdgen value
         if: ${{ env.rdgen == 'true' }}

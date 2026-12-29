@@ -52,6 +52,15 @@ class Receita(unittest.TestCase):
         self.assertGreater(confere, texto.index("rpmbuild ./res/rpm-flutter-suse.spec"))
         self.assertLess(confere, texto.index('if [ "${{ matrix.job.arch }}" = "x86_64" ]; then\n              for p in'))
 
+    def test_arch_compilado_tem_de_sair(self):
+        texto = job()
+        compila = texto.split("- name: Build archlinux package", 1)[1].split("- name: ", 1)[0]
+        self.assertIn("\n        id: pacote_arch\n", compila)
+        renomeia = texto.split("- name: Rename archlinux package", 1)[1].split("- name: ", 1)[0]
+        self.assertIn("\n        if: steps.pacote_arch.outcome == 'success'\n", renomeia)
+        self.assertNotIn("continue-on-error", renomeia)
+        self.assertIn('test -s "$destino" || { echo "::error::', renomeia)
+
     def test_arch(self):
         texto = job()
         self.assertIn("rustdesk-${{ env.VERSION }}-%s-x86_64.pkg.tar.zst" % NUMERO, texto)
@@ -59,6 +68,8 @@ class Receita(unittest.TestCase):
         self.assertIn('pkgrel=%s' % NUMERO, passo)
         self.assertIn("exit 1", passo)
         self.assertNotIn("continue-on-error: true", passo)
+        self.assertIn("\n        if: matrix.job.arch == 'x86_64' && env.UPLOAD_ARTIFACT == 'true' "
+                      "&& env.VERSION != 'master'\n", passo)
         self.assertLess(texto.index("- name: Numero do pacote do Arch"), texto.index("- name: Build archlinux package"))
 
 
@@ -113,9 +124,13 @@ class NaFonte(unittest.TestCase):
         os.mkdir(saidas)
         for nome in ("a.deb", "a.rpm"):
             open(os.path.join(saidas, nome), "w").close()
-        for versao, codigo in (("1.5.5-41", 0), ("1.5.5", 1), ("1.5.5-0", 1), ("1.5.5-410", 1)):
-            with self.subTest(versao=versao):
-                falsos = "dpkg-deb() { echo %s; }\nrpm() { echo %s; }\nNPACOTE=41\n" % (versao, versao)
+        certa = "1.5.5-41"
+        casos = [(certa, certa, 0)]
+        for velha in ("1.5.5", "1.5.5-0", "1.5.5-410"):
+            casos += [(velha, certa, 1), (certa, velha, 1)]
+        for do_deb, do_rpm, codigo in casos:
+            with self.subTest(deb=do_deb, rpm=do_rpm):
+                falsos = "dpkg-deb() { echo %s; }\nrpm() { echo %s; }\nNPACOTE=41\n" % (do_deb, do_rpm)
                 saida = self.rodar(falsos + conferencia().replace("/workspace/output", "output"))
                 self.assertEqual(saida.returncode, codigo, saida.stdout + saida.stderr)
 

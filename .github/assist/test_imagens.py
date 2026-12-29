@@ -25,6 +25,61 @@ JOBS = {
 UUID = "0f8fad5b-d9cb-469f-a165-70867728950e"
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 32
 
+TRAZER = """      - name: Trazer as imagens da marca
+        uses: actions/download-artifact@v4
+        with:
+          name: imagens-da-marca
+          path: ${{ runner.temp }}/imagens-da-marca"""
+CONFERIR = """      - name: Conferir as imagens da marca
+        shell: bash
+        run: |
+          for img in icon.png logo.png logo_dark.png; do
+            test -s "$RUNNER_TEMP/imagens-da-marca/$img" || { echo "::error::falta a imagem da marca $img"; exit 1; }
+          done"""
+PUBLICAR = """      - name: Publicar as imagens da marca
+        if: ${{ inputs.imagens }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: imagens-da-marca
+          path: |
+            imagens-da-marca/icon.png
+            imagens-da-marca/logo.png
+            imagens-da-marca/logo_dark.png
+          if-no-files-found: error
+          retention-days: 1"""
+
+ICONE_LINUX = 'cp "$RUNNER_TEMP/imagens-da-marca/icon.png" ./res/icon.png || exit 1'
+BUILD_LINUX = [
+    ICONE_LINUX,
+    # dentro do conteiner a pasta chega por volume, nao por RUNNER_TEMP
+    '--volume "${{ runner.temp }}/imagens-da-marca:/imagens-da-marca:ro"',
+    "cp /imagens-da-marca/logo.png ./flutter/assets/logo.png",
+    "cp /imagens-da-marca/logo_dark.png ./flutter/assets/logo_dark.png",
+]
+COPIAS = {
+    "build-for-windows-flutter": [
+        'Copy-Item "$env:RUNNER_TEMP/imagens-da-marca/icon.png" ./res/iconx.png',
+        'Copy-Item "$env:RUNNER_TEMP/imagens-da-marca/logo.png" ./rustdesk/data/flutter_assets/assets/logo.png',
+        'Copy-Item "$env:RUNNER_TEMP/imagens-da-marca/logo_dark.png" '
+        "./rustdesk/data/flutter_assets/assets/logo_dark.png",
+    ],
+    "build-rustdesk-linux": BUILD_LINUX,
+    "build-rustdesk-linux-drm": BUILD_LINUX,
+    "build-appimage": [ICONE_LINUX],
+    "build-for-macos": [
+        'cp "$RUNNER_TEMP/imagens-da-marca/icon.png" ./res/icon.png',
+        'cp "$RUNNER_TEMP/imagens-da-marca/logo.png" "$ASSETS_DIR/logo.png"',
+        'cp "$RUNNER_TEMP/imagens-da-marca/logo_dark.png" "$ASSETS_DIR/logo_dark.png"',
+    ],
+}
+
+
+def needs(job):
+    achado = re.search(r"(?m)^    needs:[ \t]*(\[[^\]]*\]|[\w-]+|(?:\n      - [\w-]+)+)", job)
+    if not achado:
+        return set()
+    return set(re.findall(r"[\w-]*\w", achado.group(1).replace("\n      - ", " ")))
+
 
 def ler(nome):
     with open(os.path.join(RECEITAS, nome), encoding="utf-8") as f:
@@ -65,47 +120,60 @@ class Receitas(unittest.TestCase):
                 with self.subTest(receita=nome, job=job):
                     lista = passos(todos[job])
                     checkout = next(i for i, p in enumerate(lista) if "repository: rustdesk/rustdesk" in p)
-                    baixa = [i for i, p in enumerate(lista)
-                             if "download-artifact" in p and "name: imagens-da-marca\n" in p]
-                    self.assertEqual(len(baixa), 1)
-                    self.assertLess(baixa[0], checkout)
-                    self.assertIn("path: ${{ runner.temp }}/imagens-da-marca\n", lista[baixa[0]])
-                    confere = lista[baixa[0] + 1]
-                    self.assertLess(baixa[0] + 1, checkout)
-                    self.assertIn("for img in icon.png logo.png logo_dark.png", confere)
-                    self.assertIn("exit 1", confere)
-                    for passo in lista:
-                        # dentro do conteiner a pasta chega por volume; fora dele, por RUNNER_TEMP
-                        if re.search(r"\scp /imagens-da-marca/", passo):
-                            self.assertIn('--volume "${{ runner.temp }}/imagens-da-marca:/imagens-da-marca:ro"', passo)
+                    i = next(i for i, p in enumerate(lista) if "name: Trazer as imagens da marca\n" in p)
+                    self.assertLess(i + 1, checkout)
+                    # o passo inteiro: nem condicao a mais, nem "|| true", nem outra pasta
+                    self.assertEqual(lista[i].rstrip(), TRAZER)
+                    self.assertEqual(lista[i + 1].rstrip(), CONFERIR)
 
-    def test_cada_imagem_e_copiada_onde_era_baixada(self):
-        esperado = {
-            "generator-windows.yml": {"icon.png": 1, "logo.png": 1, "logo_dark.png": 1},
-            "generator-linux.yml": {"icon.png": 3, "logo.png": 2, "logo_dark.png": 2},
-            "generator-macos.yml": {"icon.png": 1, "logo.png": 1, "logo_dark.png": 1},
-        }
-        for nome, contagem in esperado.items():
-            for imagem, vezes in contagem.items():
-                with self.subTest(receita=nome, imagem=imagem):
-                    copias = re.findall(r'(?m)^\s*(?:cp|Copy-Item) "?[^ "]*imagens-da-marca/%s"? ' % re.escape(imagem),
-                                        ler(nome))
-                    self.assertEqual(len(copias), vezes)
+    def test_cada_copia_tem_a_origem_e_o_destino_certos(self):
+        for nome, esperados in JOBS.items():
+            todos = jobs(ler(nome))
+            for job in esperados:
+                with self.subTest(receita=nome, job=job):
+                    linhas = []
+                    for passo in passos(todos[job]):
+                        if re.search(r"name: (Trazer|Conferir) as imagens da marca\n", passo):
+                            continue
+                        do_passo = [l.strip() for l in passo.split("\n") if "imagens-da-marca" in l]
+                        if do_passo:
+                            self.assertNotRegex(passo, r"(?m)^        if:.*\bfalse \}*$")
+                        linhas += do_passo
+                    self.assertEqual(linhas, COPIAS[job])
 
-    def test_primeiro_job_publica_as_tres_e_a_limpeza_apaga(self):
+    def test_job_que_usa_as_imagens_espera_o_primeiro(self):
+        for nome, esperados in JOBS.items():
+            todos = jobs(ler(nome))
+            for job in esperados:
+                with self.subTest(receita=nome, job=job):
+                    # o appimage chega ao setup pelo build principal
+                    direto = "build-rustdesk-linux" if job == "build-appimage" else "setup"
+                    self.assertIn(direto, needs(todos[job]))
+
+    def test_primeiro_job_recebe_a_entrada_e_publica_as_tres(self):
         busca = ler("fetch-encrypted-secrets.yml")
-        publica = next(p for p in passos(jobs(busca)["download-zip"])
-                       if "upload-artifact" in p and "name: imagens-da-marca\n" in p)
-        for imagem in IMAGENS:
-            self.assertIn("imagens-da-marca/%s\n" % imagem, publica)
-        self.assertIn("if-no-files-found: error", publica)
-        self.assertIn("retention-days: 1", publica)
-        for nome in JOBS:
+        self.assertIn("      imagens:\n        required: false\n        type: boolean\n        default: false\n\njobs:",
+                      busca)
+        lista = passos(jobs(busca)["download-zip"])
+        self.assertIn("\n        env:\n", lista[0])
+        for linha in ("ZIP_URL_JSON: ${{ inputs.zip_url_json }}", "BAIXAR_IMAGENS: ${{ inputs.imagens }}"):
+            self.assertIn("\n          %s\n" % linha, lista[0])
+        publica = next(p for p in lista if "name: Publicar as imagens da marca\n" in p)
+        self.assertEqual(publica.rstrip(), PUBLICAR)
+
+    def test_limpeza_espera_os_jobs_e_apaga_os_dois(self):
+        for nome, esperados in JOBS.items():
             with self.subTest(receita=nome):
                 todos = jobs(ler(nome))
-                self.assertIn("imagens: true", todos["setup"])
-                self.assertIn("encrypted-secrets-zip\n", todos["cleanup"])
-                self.assertIn("imagens-da-marca", todos["cleanup"])
+                self.assertIn("      imagens: true\n", todos["setup"])
+                espera = needs(todos["cleanup"])
+                for job in list(espera):
+                    espera |= needs(todos[job])
+                # o drm esta desligado (if: false) e a limpeza nao espera por ele
+                self.assertLessEqual(esperados - {"build-rustdesk-linux-drm"}, espera)
+                self.assertIn("\n    if: always()\n", todos["cleanup"])
+                self.assertIn("          name: |\n            encrypted-secrets-zip\n            imagens-da-marca",
+                              todos["cleanup"])
 
     def test_receitas_que_nao_usamos_nao_pedem_imagens(self):
         for nome in ("generator-android.yml", "generator-windows-x86.yml"):
@@ -120,11 +188,17 @@ def trecho_python():
 class Servidor(BaseHTTPRequestHandler):
     png = {}
     pedidos = []
+    desvio = None
 
     def do_GET(self):
         url = urlparse(self.path)
         consulta = parse_qs(url.query)
-        type(self).pedidos.append(url.path)
+        Servidor.pedidos.append(url.path)
+        if self.desvio:
+            self.send_response(302)
+            self.send_header("Location", self.desvio + self.path)
+            self.end_headers()
+            return
         if url.path == "/get_zip":
             codigo, corpo = 200, b"zip"
         else:
@@ -138,6 +212,10 @@ class Servidor(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+class SemTls(Servidor):
+    desvio = None
 
 
 @unittest.skipUnless(shutil.which("openssl") and importlib.util.find_spec("requests"), "precisa de openssl e requests")
@@ -218,6 +296,26 @@ class PrimeiroJob(unittest.TestCase):
         saida, _ = self.rodar(url=self.url.replace("https://", "http://"))
         self.falhou(saida, "https")
         self.assertEqual(Servidor.pedidos, [])
+
+    def test_redirecionamento_para_http_recusado(self):
+        aberto = ThreadingHTTPServer(("127.0.0.1", 0), SemTls)
+        threading.Thread(target=aberto.serve_forever, daemon=True).start()
+        self.addCleanup(aberto.server_close)
+        self.addCleanup(aberto.shutdown)
+        self.addCleanup(setattr, Servidor, "desvio", None)
+        Servidor.desvio = "http://127.0.0.1:%d" % aberto.server_address[1]
+        saida, trabalho = self.rodar()
+        self.falhou(saida, "secrets.zip", "redirecionado")
+        self.assertFalse(os.path.exists(os.path.join(trabalho, "secrets.zip")))
+
+    def test_endereco_com_quebra_de_linha_nao_vira_comando_no_registro(self):
+        for url in (self.url + "\n::warning::injetado", self.url + "/x\n::warning::injetado",
+                    "https://a\n::warning::injetado", self.url + "\n", "https://::warning::injetado"):
+            with self.subTest(url=url):
+                saida, _ = self.rodar(url=url)
+                self.falhou(saida, "https")
+                self.assertNotIn("injetado", saida.stdout + saida.stderr)
+                self.assertEqual(Servidor.pedidos, [])
 
     def test_certificado_desconhecido_recusado(self):
         saida, _ = self.rodar(confia=False)
