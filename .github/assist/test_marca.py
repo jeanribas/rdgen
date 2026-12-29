@@ -395,6 +395,63 @@ class MarcaTest(unittest.TestCase):
                 self.assertEqual(vezes, 1)
                 self.assertEqual(texto.count(velho), 1, velho)
 
+    def test_janela_aberta_segura_a_religada_no_linux(self):
+        rel = "src/platform/linux.rs"
+        antes = self.original(rel)
+        for _, velho, _, vezes in marca.LINUX_RS:
+            self.assertEqual(vezes, 1)
+            self.assertEqual(antes.count(velho), 1, velho)
+        self.aplicado()
+        depois = self.remendado(rel)
+        # desfazendo as tres trocas, sobra o original byte a byte (fora a linha de marca)
+        desfeito = depois
+        for _, velho, novo, _ in marca.LINUX_RS:
+            self.assertEqual(desfeito.count(novo), 1, novo)
+            desfeito = desfeito.replace(novo, velho)
+        self.assertEqual(desfeito, antes + marca.MARCA + "\n")
+
+    def test_regra_da_janela_no_linux(self):
+        # as linhas escritas aqui por extenso: desfazer a troca nao acusa um remendo que nao faz nada
+        self.aplicado()
+        depois = self.remendado("src/platform/linux.rs")
+
+        def corpo(assinatura):
+            inicio = depois.index(assinatura)
+            linhas = depois[inicio:depois.index("\n}\n", inicio)].split("\n")
+            return "\n".join(l.strip() for l in linhas if not l.strip().startswith("//"))
+
+        self.assertEqual(corpo("fn assist_main_window_open("), "\n".join([
+            "fn assist_main_window_open(uid: &str) -> bool {",
+            "let exe = std::env::current_exe().unwrap_or_default();",
+            "let Some(name) = exe.file_name() else {",
+            "return false;",
+            "};",
+            'any_process(uid.parse().ok(), "cmdline", |cmdline| {',
+            "let mut args = cmdline.split_whitespace();",
+            "args.next()",
+            ".map_or(false, |a| Path::new(a).file_name() == Some(name))",
+            '&& !args.any(|a| a.starts_with("--") && a != "--no-server")',
+            "})",
+        ]))
+        funcao = corpo("fn should_start_server(")
+        self.assertIn("\n".join([
+            "let restart_due = !should_kill",
+            "&& !cm",
+            "&& ((*cm0 && last_restart.elapsed().as_secs() > 60)",
+            "|| last_restart.elapsed().as_secs() > 3600);",
+            "let held = restart_due && hbb_common::config::is_incoming_only() && assist_main_window_open(&desktop.uid);",
+            "if restart_due && !held {",
+            "let terminal_session_count = crate::ipc::get_terminal_session_count().unwrap_or(0);",
+        ]), funcao)
+        self.assertTrue(funcao.endswith("if !held {\n*cm0 = cm;\n}\nstart_new"), funcao[-80:])
+        # held so decide isto: nenhum outro uso, e o unico return continua sendo o das sessoes de terminal
+        self.assertEqual(len(re.findall(r"\bheld\b", funcao)), 3)
+        self.assertEqual(len(re.findall(r"\breturn\b", funcao)), 1)
+
+    def test_religada_do_linux_so_em_linux_rs(self):
+        com = [rel for rel, trocas in marca.plano().items() if any("assist_main_window_open" in x[2] for x in trocas)]
+        self.assertEqual(com, ["src/platform/linux.rs"])
+
     def test_api_nunca_cai_para_tcp_em_claro(self):
         self.aplicado()
         texto = self.remendado("src/common.rs")

@@ -597,6 +597,53 @@ SERVICO = {
     )
 }
 
+# No Linux o servico religa o --server ao fim do atendimento e de hora em hora, e cada religada sorteia outra senha.
+# No Suporte, com a janela aberta, essas duas esperam; troca de sessao e --server morto continuam iguais.
+LINUX_RS = [
+    t(
+        "fn should_start_server(\n",
+        "// ASSIST: janela principal = processo do nosso executavel sem argumento \"--\" (--server, --tray, --cm nao sao ela);\n"
+        "// --no-server conta: e a janela que o proprio aplicativo reabre. So a do usuario da sessao (sem uid, qualquer uma)\n"
+        "fn assist_main_window_open(uid: &str) -> bool {\n"
+        "    let exe = std::env::current_exe().unwrap_or_default();\n"
+        "    let Some(name) = exe.file_name() else {\n"
+        "        return false;\n"
+        "    };\n"
+        "    any_process(uid.parse().ok(), \"cmdline\", |cmdline| {\n"
+        "        let mut args = cmdline.split_whitespace();\n"
+        "        args.next()\n"
+        "            .map_or(false, |a| Path::new(a).file_name() == Some(name))\n"
+        "            && !args.any(|a| a.starts_with(\"--\") && a != \"--no-server\")\n"
+        "    })\n"
+        "}\n"
+        "\n"
+        "fn should_start_server(\n",
+    ),
+    t(
+        "    if !should_kill\n"
+        "        && !cm\n"
+        "        && ((*cm0 && last_restart.elapsed().as_secs() > 60)\n"
+        "            || last_restart.elapsed().as_secs() > 3600)\n"
+        "    {\n",
+        "    let restart_due = !should_kill\n"
+        "        && !cm\n"
+        "        && ((*cm0 && last_restart.elapsed().as_secs() > 60)\n"
+        "            || last_restart.elapsed().as_secs() > 3600);\n"
+        "    // ASSIST: religar troca a senha; no Suporte com a janela aberta, a religada espera a janela fechar\n"
+        "    let held = restart_due && hbb_common::config::is_incoming_only() && assist_main_window_open(&desktop.uid);\n"
+        "    if restart_due && !held {\n",
+    ),
+    t(
+        "    *cm0 = cm;\n"
+        "    start_new\n",
+        "    // ASSIST: religada adiada continua pendente\n"
+        "    if !held {\n"
+        "        *cm0 = cm;\n"
+        "    }\n"
+        "    start_new\n",
+    ),
+]
+
 def plano():
     arquivos = {
         "src/common.rs": COMMON_RS,
@@ -604,6 +651,7 @@ def plano():
         "src/ui_session_interface.rs": SESSION_RS,
         "src/tray.rs": TRAY_RS,
         "src/server/connection.rs": CONEXAO_RS,
+        "src/platform/linux.rs": LINUX_RS,
         _LIB + "main.dart": SENHA_AO_ABRIR,
     }
     arquivos.update(LANGS)
