@@ -442,7 +442,11 @@ TELAS = {
             "  buildPasswordBoard2(BuildContext context, ServerModel model) {\n",
             "  // ASSIST: com a instalacao antiga a senha nunca chega; no lugar dela vai o aviso\n"
             "  Widget _passwordUnlessOutdated(Widget password) {\n"
-            "    if (!isInstalledOutdated()) return password;\n"
+            "    // so esconde com as duas coisas: instalacao antiga e senha que nao chegou\n"
+            "    if (!isInstalledOutdated() ||\n"
+            "        gFFI.serverModel.serverPasswd.text != translate('Generating ...')) {\n"
+            "      return password;\n"
+            "    }\n"
             "    return SizedBox(\n"
             "      height: 34,\n"
             "      child: Align(\n"

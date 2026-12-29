@@ -249,7 +249,8 @@ class MarcaTest(unittest.TestCase):
                          r"bool isInstalledOutdated\(\) =>\s*isWindows &&\s*bind\.mainIsInstalled\(\) &&"
                          r"\s*bind\.mainIsInstalledLowerVersion\(\);")
         tela = ler("flutter/lib/desktop/pages/desktop_home_page.dart")
-        self.assertIn("if (!isInstalledOutdated()) return password;", tela)
+        self.assertRegex(tela, r"if \(!isInstalledOutdated\(\) \|\|\s*gFFI\.serverModel\.serverPasswd\.text != "
+                                r"translate\('Generating \.\.\.'\)\) \{\s*return password;")
         self.assertIn("translate('assist-update-to-see-password')", tela)
         quadro = tela.split("buildPasswordBoard2(BuildContext context, ServerModel model) {")[1].split("buildTip(")[0]
         # campo, duplo clique e icones ficam todos dentro do que o aviso substitui
