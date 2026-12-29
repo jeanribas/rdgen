@@ -472,6 +472,21 @@ class MarcaTest(unittest.TestCase):
         # confere antes de virar DMG e antes de enviar
         self.assertLess(receita.index("Conferir a arquitetura e anotar o commit"), receita.index("- name: Create DMG"))
 
+    def test_suporte_nao_tem_por_onde_chamar_api(self):
+        self.aplicado()
+        texto = self.remendado("src/common.rs")
+        # a deducao http://<servidor>:21114 so e alcancada por get_api_server, que no Suporte ja devolveu vazio
+        self.assertEqual(texto.count("get_api_server_("), self.original("src/common.rs").count("get_api_server_("))
+        publica = texto.split("pub fn get_api_server(api: String, custom: String) -> String {\n")[1].split("\n}\n")[0]
+        self.assertLess(publica.index("if config::is_incoming_only() {"), publica.index("get_api_server_(api, custom)"))
+        for raiz, _, nomes in os.walk(os.path.join(self.tmp, "src")):
+            for nome in (n for n in nomes if n.endswith(".rs") and n != "common.rs"):
+                with open(os.path.join(raiz, nome), encoding="utf-8") as f:
+                    self.assertNotIn("get_api_server_(", f.read(), nome)
+        # com o endereco vazio, sinal de vida e auditoria nao saem
+        self.assertIn('if url.is_empty() || crate::is_public(&url) {', self.remendado("src/hbbs_http/sync.rs"))
+        self.assertIn('if url.is_empty() || is_public(&url) {\n        return "".to_owned();', texto)
+
     def conferir_textos(self):
         pt = "Digite a senha que aparece na tela do cliente"
         de_novo = "Confira com o cliente a senha que está na tela dele agora e tente de novo."
