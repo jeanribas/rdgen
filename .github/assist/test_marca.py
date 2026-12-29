@@ -390,6 +390,17 @@ class MarcaTest(unittest.TestCase):
                 self.assertEqual(vezes, 1)
                 self.assertEqual(texto.count(velho), 1, velho)
 
+    def test_api_nunca_cai_para_tcp_em_claro(self):
+        self.aplicado()
+        texto = self.remendado("src/common.rs")
+        corpo = texto.split("fn can_fallback_to_raw_tcp(_url: &str) -> bool {\n")[1].split("\n}\n")[0]
+        self.assertEqual([l.strip() for l in corpo.splitlines() if not l.strip().startswith("//")], ["false"])
+        # os dois caminhos que caiam para TCP continuam passando por essa porta, e nao ha outro novo
+        antes = self.original("src/common.rs")
+        for trecho in ("can_fallback_to_raw_tcp(", "tcp_proxy_request(", "should_use_raw_tcp_for_api("):
+            self.assertEqual(antes.count(trecho), texto.count(trecho), trecho)
+        self.assertEqual(texto.count("if should_fallback && can_fallback_to_raw_tcp("), 2)
+
     def conferir_textos(self):
         pt = "Digite a senha que aparece na tela do cliente"
         de_novo = "Confira com o cliente a senha que está na tela dele agora e tente de novo."

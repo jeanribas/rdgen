@@ -47,6 +47,19 @@ COMMON_RS = [
     ),
 ]
 
+# T03.5: sem queda para TCP. Ali o pedido (com o Authorization) seguia em claro se quem atende nao trocasse chave.
+COMMON_RS.append(
+    t(
+        "fn can_fallback_to_raw_tcp(url: &str) -> bool {\n"
+        "    !use_ws() && is_tcp_proxy_api_target(url)\n"
+        "}\n",
+        "fn can_fallback_to_raw_tcp(_url: &str) -> bool {\n"
+        "    // ASSIST: a API so sai por HTTPS; a queda para TCP aceitava seguir sem cifra, com o Authorization\n"
+        "    false\n"
+        "}\n",
+    )
+)
+
 # A2: copia baixada abre o instalado.
 _ANCORA_QS = (
     "    #[cfg(windows)]\n"
