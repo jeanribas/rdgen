@@ -491,7 +491,10 @@ TELAS = {
         t(
             '                  ? translate("not_ready_status")\n',
             "                  ? translate(isInstalledOutdated()\n"
-            '                      ? "assist-waiting-update"\n'
+            "                      // sem o servico registrado o cartao e o de instalar, nao o de atualizar\n"
+            "                      ? (bind.mainIsInstalledDaemon(prompt: false)\n"
+            '                          ? "assist-waiting-update"\n'
+            '                          : "Service is not running")\n'
             '                      : "not_ready_status")\n',
         ),
     ],
@@ -515,6 +518,22 @@ LISTA = {
             "        }),\n",
             "",
         ),
+        t(
+            "      if (!gFFI.abModel.legacyMode.value && canWrite)\n"
+            "        MenuEntryDivider<String>(),\n",
+            "",
+        ),
+        t(
+            "            if (!gFFI.abModel.current.isPersonal())\n"
+            "              Row(children: [\n"
+            "                Icon(Icons.info, color: Colors.amber).marginOnly(right: 4),\n"
+            "                Text(\n"
+            "                  translate('share_warning_tip'),\n"
+            "                  style: TextStyle(fontSize: 12),\n"
+            "                )\n"
+            "              ]).marginSymmetric(vertical: 10),\n",
+            "",
+        ),
     ],
     _LIB + "common/widgets/peer_tab_page.dart": [
         t(
@@ -535,7 +554,18 @@ LISTA = {
 
 # T03.8: o resumo da senha lembrada nao vai para a lista (o Seven jogava fora).
 RESUMO = {
+    _LIB + "common/widgets/peer_card.dart": [
+        t(
+            "      if (gFFI.abModel.current.isPersonal() && peer.hash.isNotEmpty) {\n",
+            "      if (gFFI.abModel.current.isPersonal() &&\n"
+            "          await bind.mainPeerHasPassword(id: peer.id)) {\n",
+        ),
+    ],
     _LIB + "models/ab_model.dart": [
+        t(
+            "        peers.map((e) => e.toCustomJson(includingHash: true)).toList();\n",
+            "        peers.map((e) => e.toCustomJson(includingHash: false)).toList(); // ASSIST\n",
+        ),
         t(
             "      if (personal && r.hash.isNotEmpty && p.hash != r.hash) {\n"
             "        p.hash = r.hash;\n"

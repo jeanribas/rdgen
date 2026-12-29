@@ -262,8 +262,11 @@ class MarcaTest(unittest.TestCase):
         self.assertNotIn("0xFFDDDDDD", quadro)
         self.assertEqual(quadro.count("Color(0xFF8A8F96)"), 2)
         rodape = ler("flutter/lib/desktop/pages/connection_page.dart")
-        self.assertRegex(rodape, r'SvcStatus\.notReady\s*\? translate\(isInstalledOutdated\(\)\s*'
-                                 r'\? "assist-waiting-update"\s*: "not_ready_status"\)')
+        # o rodape segue o cartao: atualizar, ou instalar o servico quando ele nao esta registrado
+        self.assertRegex(rodape, r'SvcStatus\.notReady\s*\? translate\(isInstalledOutdated\(\)\s*(?://[^\n]*\s*)?'
+                                 r'\? \(bind\.mainIsInstalledDaemon\(prompt: false\)\s*'
+                                 r'\? "assist-waiting-update"\s*: "Service is not running"\)\s*'
+                                 r': "not_ready_status"\)')
         for pronto in ('translate("Service is not running")', 'translate("connecting_status")', "translate('Ready')"):
             self.assertIn(pronto, rodape)
 
@@ -409,6 +412,9 @@ class MarcaTest(unittest.TestCase):
         tela = ler("flutter/lib/common/widgets/address_book.dart")
         self.assertIn("if (false && isCurrentAbShared) // ASSIST", tela)
         self.assertNotIn("ab_web_console_tip", tela)
+        self.assertNotIn("share_warning_tip", tela)
+        # nenhum separador sobrando no fim do menu da lista
+        self.assertRegex(tela, r"filterMenuItem\(\),\s*\];")
         for trecho in ('translate("Add ID"), addIdToCurrentAb', 'translate("Add Tag"), abAddTag'):
             self.assertIn(trecho, tela)
         self.assertIn("bool _showWebConsole(PeerTabModel model) =>\n      false && // ASSIST",
@@ -428,6 +434,15 @@ class MarcaTest(unittest.TestCase):
             self.assertIn("map['%s'] = r.%s;" % (campo, campo), sync)
         self.assertIn("if (hash.isNotEmpty) return true; // ASSIST", texto)
         self.assertIn("removePassword(p);\n          removeHash(p); // ASSIST", texto)
+        # modo antigo da lista (sem /api/ab/personal): o envio inteiro tambem vai sem o resumo
+        inteiro = texto.split("Map<String, dynamic> _serialize() {")[1].split("jsonEncode(tagColors)")[0]
+        self.assertIn("toCustomJson(includingHash: false)", inteiro)
+        # "Esquecer senha" aparece pela senha lembrada aqui, nao pelo resumo que a lista deixou de ter
+        cartao = self.remendado("flutter/lib/common/widgets/peer_card.dart")
+        self.assertRegex(cartao, r"if \(gFFI\.abModel\.current\.isPersonal\(\) &&\s*"
+                                 r"await bind\.mainPeerHasPassword\(id: peer\.id\)\) \{\s*"
+                                 r"menuItems\.add\(_unrememberPasswordAction\(peer\.id\)\);")
+        self.assertNotIn("peer.hash.isNotEmpty", cartao)
         # esquecer a senha (resumo vazio) continua indo
         self.assertIn('return await _setPassword({"id": id, "hash": hash});', texto)
 
@@ -448,7 +463,7 @@ class MarcaTest(unittest.TestCase):
         self.assertIn('[ "$(brew list --versions "${par% *}")" = "$par" ]', ferramentas)
         passo = receita.split("- name: Conferir a arquitetura e anotar o commit")[1].split("- name: ")[0]
         for trecho in ('lipo -archs "$f"', "aarch64) esperado=arm64", "x86_64) esperado=x86_64",
-                       "Contents/Frameworks/liblibrustdesk.dylib", "::error::", "exit 1",
+                       "Contents/Frameworks/liblibrustdesk.dylib", "$app/Contents/MacOS/service", "::error::", "exit 1",
                        'echo "assist_commit=${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"'):
             self.assertIn(trecho, passo)
         self.assertNotIn("continue-on-error", passo)

@@ -757,7 +757,7 @@ jobs:
           esac
           app="RustDesk.app"; [ -d "$app" ] || app="${{ env.appname }}.app"
           exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
-          for f in "$app/Contents/MacOS/$exe" "$app/Contents/Frameworks/liblibrustdesk.dylib"; do
+          for f in "$app/Contents/MacOS/$exe" "$app/Contents/Frameworks/liblibrustdesk.dylib" "$app/Contents/MacOS/service"; do
             veio=$(lipo -archs "$f") || { echo "::error::lipo nao leu $f"; exit 1; }
             [ "$veio" = "$esperado" ] || { echo "::error::$f saiu $veio, esperado $esperado"; exit 1; }
             echo "$f: $veio"
