@@ -440,6 +440,23 @@ class MarcaTest(unittest.TestCase):
             self.assertEqual(self.remendado("src/lang/%s.rs" % idioma)
                              .count('("assist-follow-to-see-password", "%s"),' % frase), 1, idioma)
 
+    def test_receita_do_mac_identifica_o_pacote(self):
+        with open(os.path.join(AQUI, "..", "workflows", "generator-macos.yml"), encoding="utf-8") as f:
+            receita = f.read()
+        ferramentas = receita.split("- name: Instalar potrace e create-dmg")[1].split("- name: ")[0]
+        self.assertIn('for par in "potrace 1.16" "create-dmg 1.3.0"; do', ferramentas)
+        self.assertIn('[ "$(brew list --versions "${par% *}")" = "$par" ]', ferramentas)
+        passo = receita.split("- name: Conferir a arquitetura e anotar o commit")[1].split("- name: ")[0]
+        for trecho in ('lipo -archs "$f"', "aarch64) esperado=arm64", "x86_64) esperado=x86_64",
+                       "Contents/Frameworks/liblibrustdesk.dylib", "::error::", "exit 1",
+                       'echo "assist_commit=${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"'):
+            self.assertIn(trecho, passo)
+        self.assertNotIn("continue-on-error", passo)
+        envio = receita.split("- name: Upload custom client as workflow artifact (ASSIST artifact mode)")[1].split("- name: ")[0]
+        self.assertIn("name: custom-client-macos-${{ matrix.job.arch || 'x64' }}-${{ env.assist_commit }}", envio)
+        # confere antes de virar DMG e antes de enviar
+        self.assertLess(receita.index("Conferir a arquitetura e anotar o commit"), receita.index("- name: Create DMG"))
+
     def conferir_textos(self):
         pt = "Digite a senha que aparece na tela do cliente"
         de_novo = "Confira com o cliente a senha que está na tela dele agora e tente de novo."

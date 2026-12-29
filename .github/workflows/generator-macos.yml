@@ -163,6 +163,10 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
           brew install --force-bottle potrace create-dmg
+          # ASSIST: o Homebrew nao deixa fixar; versao diferente da conferida para a compilacao
+          for par in "potrace 1.16" "create-dmg 1.3.0"; do
+            [ "$(brew list --versions "${par% *}")" = "$par" ] || { echo "::error::esperado $par, veio: $(brew list --versions "${par% *}")"; exit 1; }
+          done
           for c in cmake ninja wget pkg-config python3; do
             command -v "$c" >/dev/null || { echo "::error::falta $c na imagem do runner"; exit 1; }
           done
@@ -742,6 +746,24 @@ jobs:
               exit 1
             fi
 
+      - name: Conferir a arquitetura e anotar o commit
+        shell: bash
+        run: |
+          cd /Users/runner/work/${{ github.event.repository.name }}/${{ github.event.repository.name }}/flutter/build/macos/Build/Products/Release
+          case "${{ matrix.job.arch }}" in
+            aarch64) esperado=arm64 ;;
+            x86_64) esperado=x86_64 ;;
+            *) echo "::error::arquitetura desconhecida"; exit 1 ;;
+          esac
+          app="RustDesk.app"; [ -d "$app" ] || app="${{ env.appname }}.app"
+          exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
+          for f in "$app/Contents/MacOS/$exe" "$app/Contents/Frameworks/liblibrustdesk.dylib"; do
+            veio=$(lipo -archs "$f") || { echo "::error::lipo nao leu $f"; exit 1; }
+            [ "$veio" = "$esperado" ] || { echo "::error::$f saiu $veio, esperado $esperado"; exit 1; }
+            echo "$f: $veio"
+          done
+          echo "assist_commit=${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+
       - name: Create DMG
         run: |
           cd /Users/runner/work/${{ github.event.repository.name }}/${{ github.event.repository.name }}/flutter/build/macos/Build/Products/Release
@@ -793,7 +815,7 @@ jobs:
         if: ${{ env.rdgen == 'artifact' }}
         uses: actions/upload-artifact@v4
         with:
-          name: custom-client-macos-${{ matrix.job.arch || 'x64' }}
+          name: custom-client-macos-${{ matrix.job.arch || 'x64' }}-${{ env.assist_commit }}
           path: |
             ${{ github.workspace }}/${{ env.filename }}-${{ matrix.job.arch }}.dmg
           if-no-files-found: error
