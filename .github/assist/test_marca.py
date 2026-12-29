@@ -282,9 +282,117 @@ class MarcaTest(unittest.TestCase):
             self.assertNotIn("versão desatualizada", texto)
             self.assertNotIn("instalação é de uma versão anterior", texto)
 
+    def original(self, rel):
+        with open(os.path.join(FONTE, rel), encoding="utf-8", newline="") as f:
+            return f.read().replace("\r\n", "\n")
+
+    def remendado(self, rel):
+        return self.ler(rel).replace("\r\n", "\n")
+
+    @staticmethod
+    def funcao_rs(texto, assinatura):
+        inicio = texto.index("    " + assinatura)
+        return texto[inicio:texto.index("\n    }\n", inicio)]
+
+    def test_senha_nao_troca_no_aceite(self):
+        self.aplicado()
+        rel = "src/server/connection.rs"
+        antes, depois = self.original(rel), self.remendado(rel)
+        aceite = self.funcao_rs(depois, "async fn send_logon_response_and_keep_alive(&mut self)")
+        self.assertIn("self.authorized = true;", aceite)
+        self.assertNotIn("update_temporary_password", aceite)
+        self.assertIn("// ASSIST:", aceite)
+        # a troca por 10 erros seguidos continua, e e a unica que sobra no arquivo
+        erros = "fn check_update_temporary_password(&self"
+        self.assertEqual(self.funcao_rs(antes, erros), self.funcao_rs(depois, erros))
+        self.assertIn("const MAX_CONSECUTIVE_FAILURES: i32 = 10;", depois)
+        self.assertEqual(depois.count("password::update_temporary_password();"), 1)
+        self.assertIn("password::update_temporary_password();", self.funcao_rs(depois, erros))
+
+    def test_troca_manual_e_por_tamanho_continuam(self):
+        self.aplicado()
+        self.assertNotIn("src/ipc.rs", marca.plano())
+        for rel in ("src/ipc.rs", "flutter/lib/models/server_model.dart"):
+            self.assertEqual(self.original(rel), self.remendado(rel), rel)
+        for rel, trecho in (("flutter/lib/desktop/pages/desktop_home_page.dart",
+                             "onPressed: () => bind.mainUpdateTemporaryPassword(),"),
+                            ("src/flutter_ffi.rs",
+                             "pub fn main_update_temporary_password() {\n    update_temporary_password();\n}")):
+            self.assertEqual(self.original(rel).count(trecho), 1, rel)
+            self.assertEqual(self.remendado(rel).count(trecho), 1, rel)
+
+    def corpo_dart(self, texto, assinatura):
+        return texto.split(assinatura + " {\n")[1].split("\n}\n")[0]
+
+    def test_funcao_da_senha(self):
+        self.aplicado()
+        texto = self.remendado("flutter/lib/common.dart")
+        # um lugar so fala com o servico; so no Suporte; erro ou demora nao seguram a janela
+        self.assertEqual(texto.count("mainUpdateTemporaryPassword"), 1)
+        corpo = self.corpo_dart(texto, "Future<void> assistNovaSenha() async")
+        for trecho in ("if (!bind.isIncomingOnly()) return;", "try {", ".mainUpdateTemporaryPassword()",
+                       ".timeout(const Duration(seconds: 3));", "} catch (err) {"):
+            self.assertIn(trecho, corpo)
+        # as duas saidas (janela e terminate:) dividem a mesma troca
+        self.assertIn("Future<void>? _assistNaSaida;", texto)
+        self.assertIn("Future<void> assistNovaSenhaAoSair() => _assistNaSaida ??= assistNovaSenha();", texto)
+
+    def test_senha_troca_ao_fechar_a_janela(self):
+        self.aplicado()
+        corpo = self.corpo_dart(self.remendado("flutter/lib/common.dart"), "Future<void> onActiveWindowChanged() async")
+        troca = corpo.index("await assistNovaSenhaAoSair();")
+        self.assertLess(corpo.index("if (rustDeskWinManager.getActiveWindows().isEmpty) {"), troca)
+        for fecha in ("closeAllSubWindows()", "windowManager.setPreventClose(false)", "windowManager.close()"):
+            self.assertLess(troca, corpo.index(fecha), fecha)
+
+    def test_senha_troca_ao_abrir_o_app(self):
+        self.aplicado()
+        corpo = self.corpo_dart(self.remendado("flutter/lib/main.dart"), "void runMainApp(bool startService) async")
+        troca = corpo.index("await assistNovaSenha();")
+        # depois do bind existir, antes de a tela comecar a ler a senha e de aparecer
+        self.assertLess(corpo.index("await initEnv(kAppTypeMain);"), troca)
+        for depois in ("bind.mainCheckConnectStatus()", "runApp(App());", "windowManager.show();"):
+            self.assertLess(troca, corpo.index(depois), depois)
+
+    def test_senha_troca_no_encerrar_do_sistema(self):
+        self.aplicado()
+        texto = self.remendado("flutter/lib/main.dart")
+        self.assertIn("import 'dart:ui' show AppExitResponse;", texto)
+        self.assertEqual(texto.count("onExitRequested"), 1)
+        corpo = self.corpo_dart(texto, "void runMainApp(bool startService) async")
+        bloco = corpo.split("if (bind.isIncomingOnly()) {\n    AppLifecycleListener(onExitRequested: () async {\n")[1]
+        bloco = bloco.split("    });\n  }\n")[0]
+        self.assertEqual([l.strip() for l in bloco.splitlines()],
+                         ["await assistNovaSenhaAoSair();", "return AppExitResponse.exit;"])
+        self.assertLess(corpo.index("await initEnv(kAppTypeMain);"), corpo.index("onExitRequested"))
+
+    def test_abrir_nao_troca_no_cm_na_bandeja_nem_nos_comandos(self):
+        self.aplicado()
+        texto = self.remendado("flutter/lib/main.dart")
+        self.assertEqual(texto.count("assistNovaSenha();"), 1)
+        # uma unica chamada de runMainApp, no ultimo ramo do main(): --cm, --install e janelas filhas sao outros ramos
+        self.assertEqual(texto.count("runMainApp(true);"), 1)
+        principal = texto.split("Future<void> main(List<String> args) async {")[1].split("\n}\n")[0]
+        self.assertLess(principal.index("args.first == '--cm'"), principal.index("runMainApp(true);"))
+        self.assertLess(principal.index("args.contains('--install')"), principal.index("runMainApp(true);"))
+        self.assertEqual(principal, self.original("flutter/lib/main.dart")
+                         .split("Future<void> main(List<String> args) async {")[1].split("\n}\n")[0])
+        # bandeja e comandos de linha saem pelo Rust sem abrir a interface; nada foi posto la
+        for rel in ("src/core_main.rs", "src/tray.rs"):
+            self.assertNotIn("update_temporary_password", self.remendado(rel), rel)
+
+    def test_ancoras_da_senha_unicas(self):
+        for rel, trocas in (("src/server/connection.rs", marca.CONEXAO_RS),
+                            ("flutter/lib/common.dart", marca.SENHA_AO_FECHAR),
+                            ("flutter/lib/main.dart", marca.SENHA_AO_ABRIR)):
+            texto = self.original(rel)
+            for _, velho, _, vezes in trocas:
+                self.assertEqual(vezes, 1)
+                self.assertEqual(texto.count(velho), 1, velho)
+
     def conferir_textos(self):
         pt = "Digite a senha que aparece na tela do cliente"
-        de_novo = "A senha muda depois de cada acesso. Confira com o cliente e tente de novo."
+        de_novo = "Confira com o cliente a senha que está na tela dele agora e tente de novo."
         for rel in ("src/lang/pt_BR.rs", "src/lang/pt_PT.rs"):
             texto = self.ler(rel)
             self.assertIn('("verify_rustdesk_password_tip", "%s"),' % pt, texto)
@@ -292,7 +400,10 @@ class MarcaTest(unittest.TestCase):
         self.assertIn("Enter the password shown on the customer's screen", self.ler("src/lang/en.rs"))
         es = self.ler("src/lang/es.rs")
         self.assertIn("Escriba la contraseña que aparece en la pantalla del cliente", es)
-        self.assertIn("La contraseña cambia después de cada acceso.", es)
+        self.assertIn('("Do you want to enter again?", "Confirma con el cliente la contraseña que aparece ahora en su pantalla e inténtalo de nuevo."),', es)
+        for idioma, rotulo in (("pt_BR", "Senha temporária"), ("pt_PT", "Senha temporária"),
+                               ("es", "Contraseña temporal"), ("en", "Temporary password")):
+            self.assertEqual(self.ler("src/lang/%s.rs" % idioma).count('("One-time Password", "%s"),' % rotulo), 1, idioma)
 
     def test_textos(self):
         self.aplicado()

@@ -99,6 +99,69 @@ CORE_MAIN_RS = [
     ),
 ]
 
+# A senha temporaria so troca quando o aplicativo ou a maquina reinicia (e apos 10 erros ou pelo botao).
+CONEXAO_RS = [
+    t(
+        "        // One-time means gone once it has let a peer in, not once that peer\n"
+        "        // leaves. This session's later logins come in on the password the\n"
+        "        // session remembers, so they are not affected.\n"
+        "        password::update_temporary_password();\n",
+        "        // ASSIST: a senha nao troca no aceite; vale ate fechar o Suporte ou reiniciar a maquina\n",
+    ),
+]
+
+# A senha do Suporte tambem troca quando ele sai e quando abre: no instalado ela vive no servico, que segue rodando.
+# Saidas: janela fechada (onActiveWindowChanged) e, no Mac, Cmd+Q ou Dock > Encerrar, que chamam terminate: direto.
+SENHA_AO_FECHAR = [
+    t(
+        "Future<void> onActiveWindowChanged() async {\n",
+        "// ASSIST: pede outra senha ao servico, so no Suporte. Erro ou demora nao podem segurar a janela.\n"
+        "Future<void> assistNovaSenha() async {\n"
+        "  if (!bind.isIncomingOnly()) return;\n"
+        "  try {\n"
+        "    await bind\n"
+        "        .mainUpdateTemporaryPassword()\n"
+        "        .timeout(const Duration(seconds: 3));\n"
+        "  } catch (err) {\n"
+        '    debugPrint("$err");\n'
+        "  }\n"
+        "}\n"
+        "\n"
+        "// ASSIST: fechar a janela pode acabar em terminate: (Mac); uma troca so para as duas saidas\n"
+        "Future<void>? _assistNaSaida;\n"
+        "Future<void> assistNovaSenhaAoSair() => _assistNaSaida ??= assistNovaSenha();\n"
+        "\n"
+        "Future<void> onActiveWindowChanged() async {\n",
+    ),
+    t(
+        "  if (rustDeskWinManager.getActiveWindows().isEmpty) {\n"
+        "    // close all sub windows\n",
+        "  if (rustDeskWinManager.getActiveWindows().isEmpty) {\n"
+        "    await assistNovaSenhaAoSair(); // ASSIST\n"
+        "    // close all sub windows\n",
+    ),
+]
+
+# runMainApp so roda no processo da janela principal, uma vez. A troca da abertura cobre processo morto, travamento e
+# fim de sessao, e vem antes de mainCheckConnectStatus, para a tela nunca ler a senha velha.
+SENHA_AO_ABRIR = [
+    t("import 'dart:io';\n", "import 'dart:io';\nimport 'dart:ui' show AppExitResponse;\n"),
+    t(
+        "  checkUpdate();\n"
+        "  // trigger connection status updater\n",
+        "  checkUpdate();\n"
+        "  // ASSIST: Cmd+Q e Dock > Encerrar nao passam pelo fechamento da janela (o binding guarda o ouvinte)\n"
+        "  if (bind.isIncomingOnly()) {\n"
+        "    AppLifecycleListener(onExitRequested: () async {\n"
+        "      await assistNovaSenhaAoSair();\n"
+        "      return AppExitResponse.exit;\n"
+        "    });\n"
+        "  }\n"
+        "  await assistNovaSenha(); // ASSIST: cada abertura do Suporte gera outra senha\n"
+        "  // trigger connection status updater\n",
+    ),
+]
+
 # A6: login do tecnico nao pode travar a conexao. A outra leitura de access_token fica.
 SESSION_RS = [
     t(
@@ -148,7 +211,7 @@ TRAY_RS = [
 _SENHA = "verify_rustdesk_password_tip"
 _DE_NOVO = "Do you want to enter again?"
 _PT_SENHA = "Digite a senha que aparece na tela do cliente"
-_PT_DE_NOVO = "A senha muda depois de cada acesso. Confira com o cliente e tente de novo."
+_PT_DE_NOVO = "Confira com o cliente a senha que está na tela dele agora e tente de novo."
 LANGS = {
     "src/lang/pt_BR.rs": [lang(_SENHA, _PT_SENHA), lang(_DE_NOVO, _PT_DE_NOVO)],
     "src/lang/pt_PT.rs": [lang(_SENHA, _PT_SENHA), lang(_DE_NOVO, _PT_DE_NOVO)],
@@ -157,9 +220,18 @@ LANGS = {
         lang(_SENHA, "Escriba la contraseña que aparece en la pantalla del cliente"),
         lang(
             _DE_NOVO,
-            "La contraseña cambia después de cada acceso. Confírmela con el cliente e inténtelo de nuevo.",
+            "Confirma con el cliente la contraseña que aparece ahora en su pantalla e inténtalo de nuevo.",
         ),
     ],
+}
+
+# Rotulo da senha na tela do cliente: deixou de ser de uso unico.
+_ROTULO = "One-time Password"
+ROTULOS = {
+    "src/lang/pt_BR.rs": [lang(_ROTULO, "Senha temporária")],
+    "src/lang/pt_PT.rs": [lang(_ROTULO, "Senha temporária")],
+    "src/lang/es.rs": [lang(_ROTULO, "Contraseña temporal")],
+    "src/lang/en.rs": [lang(_ROTULO, "Temporary password")],
 }
 
 # A4: cores.
@@ -411,11 +483,14 @@ def plano():
         "src/core_main.rs": CORE_MAIN_RS,
         "src/ui_session_interface.rs": SESSION_RS,
         "src/tray.rs": TRAY_RS,
+        "src/server/connection.rs": CONEXAO_RS,
+        _LIB + "main.dart": SENHA_AO_ABRIR,
     }
     arquivos.update(LANGS)
     arquivos.update(CORES)
+    arquivos[_LIB + "common.dart"] = arquivos[_LIB + "common.dart"] + SENHA_AO_FECHAR
     # idiomas e telas que ja tinham trocas: as duas listas valem, na ordem
-    for rel, trocas in list(AVISOS.items()) + list(TELAS.items()):
+    for rel, trocas in list(AVISOS.items()) + list(ROTULOS.items()) + list(TELAS.items()):
         arquivos[rel] = arquivos.get(rel, []) + trocas
     return arquivos
 
