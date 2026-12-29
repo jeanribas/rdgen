@@ -401,6 +401,22 @@ class MarcaTest(unittest.TestCase):
             self.assertEqual(antes.count(trecho), texto.count(trecho), trecho)
         self.assertEqual(texto.count("if should_fallback && can_fallback_to_raw_tcp("), 2)
 
+    def test_lista_de_maquinas_sem_o_que_nao_serve(self):
+        self.aplicado()
+        ler = self.remendado
+        tela = ler("flutter/lib/common/widgets/address_book.dart")
+        self.assertIn("if (false && isCurrentAbShared) // ASSIST", tela)
+        self.assertNotIn("ab_web_console_tip", tela)
+        for trecho in ('translate("Add ID"), addIdToCurrentAb', 'translate("Add Tag"), abAddTag'):
+            self.assertIn(trecho, tela)
+        self.assertIn("bool _showWebConsole(PeerTabModel model) =>\n      false && // ASSIST",
+                      ler("flutter/lib/common/widgets/peer_tab_page.dart"))
+        cartao = ler("flutter/lib/common/widgets/peer_card.dart")
+        self.assertNotIn("menuItems.add(_changeSharedAbPassword());", cartao)
+        self.assertIn("menuItems.add(_unrememberPasswordAction(peer.id));", cartao)
+        pt = ler("src/lang/pt_BR.rs")
+        self.assertEqual(pt.count('("My address book", "Todas as máquinas"),'), 1)
+
     def conferir_textos(self):
         pt = "Digite a senha que aparece na tela do cliente"
         de_novo = "Confira com o cliente a senha que está na tela dele agora e tente de novo."

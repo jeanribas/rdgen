@@ -490,6 +490,41 @@ TELAS = {
 }
 
 
+# T03.7: a lista do tecnico nao guarda senha e o "console web" abre a pagina dos clientes.
+LISTA = {
+    _LIB + "common/widgets/address_book.dart": [
+        t(
+            "                if (isCurrentAbShared)\n                  row(\n",
+            "                if (false && isCurrentAbShared) // ASSIST: a lista nao guarda senha\n                  row(\n",
+        ),
+        t(
+            "      if (!gFFI.abModel.legacyMode.value && canWrite)\n"
+            '        getEntry(translate("ab_web_console_tip"), () async {\n'
+            "          final url = await bind.mainGetApiServer();\n"
+            "          if (await canLaunchUrlString(url)) {\n"
+            "            launchUrlString(url);\n"
+            "          }\n"
+            "        }),\n",
+            "",
+        ),
+    ],
+    _LIB + "common/widgets/peer_tab_page.dart": [
+        t(
+            "  bool _showWebConsole(PeerTabModel model) =>\n",
+            "  bool _showWebConsole(PeerTabModel model) =>\n      false && // ASSIST: sem console web\n",
+        ),
+    ],
+    _LIB + "common/widgets/peer_card.dart": [
+        t(
+            "      if (!gFFI.abModel.current.isPersonal()) {\n"
+            "        menuItems.add(_changeSharedAbPassword());\n"
+            "      }\n",
+            "",
+        ),
+    ],
+    "src/lang/pt_BR.rs": [lang("My address book", "Todas as máquinas")],
+}
+
 def plano():
     arquivos = {
         "src/common.rs": COMMON_RS,
@@ -503,7 +538,7 @@ def plano():
     arquivos.update(CORES)
     arquivos[_LIB + "common.dart"] = arquivos[_LIB + "common.dart"] + SENHA_AO_FECHAR
     # idiomas e telas que ja tinham trocas: as duas listas valem, na ordem
-    for rel, trocas in list(AVISOS.items()) + list(ROTULOS.items()) + list(TELAS.items()):
+    for rel, trocas in list(AVISOS.items()) + list(ROTULOS.items()) + list(TELAS.items()) + list(LISTA.items()):
         arquivos[rel] = arquivos.get(rel, []) + trocas
     return arquivos
 
