@@ -525,6 +525,29 @@ LISTA = {
     "src/lang/pt_BR.rs": [lang("My address book", "Todas as máquinas")],
 }
 
+# T03.8: o resumo da senha lembrada nao vai para a lista (o Seven jogava fora).
+RESUMO = {
+    _LIB + "models/ab_model.dart": [
+        t(
+            "      if (personal && r.hash.isNotEmpty && p.hash != r.hash) {\n"
+            "        p.hash = r.hash;\n"
+            "        map['hash'] = r.hash;\n"
+            "        saveCache = true;\n"
+            "      }\n",
+            "",
+        ),
+        t(
+            "    if (!personal) return false;\n    if (!peers.any((e) => e.id == id)) return true;\n",
+            "    if (!personal) return false;\n    if (!peers.any((e) => e.id == id)) return true;\n"
+            "    if (hash.isNotEmpty) return true; // ASSIST: so o esquecimento (vazio) vai para a lista\n",
+        ),
+        t(
+            "        if (personal) {\n          removePassword(p);\n",
+            "        if (personal) {\n          removePassword(p);\n          removeHash(p); // ASSIST\n",
+        ),
+    ],
+}
+
 def plano():
     arquivos = {
         "src/common.rs": COMMON_RS,
@@ -538,7 +561,7 @@ def plano():
     arquivos.update(CORES)
     arquivos[_LIB + "common.dart"] = arquivos[_LIB + "common.dart"] + SENHA_AO_FECHAR
     # idiomas e telas que ja tinham trocas: as duas listas valem, na ordem
-    for rel, trocas in list(AVISOS.items()) + list(ROTULOS.items()) + list(TELAS.items()) + list(LISTA.items()):
+    for rel, trocas in list(AVISOS.items()) + list(ROTULOS.items()) + list(TELAS.items()) + list(RESUMO.items()) + list(LISTA.items()):
         arquivos[rel] = arquivos.get(rel, []) + trocas
     return arquivos
 

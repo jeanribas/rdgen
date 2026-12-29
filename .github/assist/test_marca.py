@@ -417,6 +417,18 @@ class MarcaTest(unittest.TestCase):
         pt = ler("src/lang/pt_BR.rs")
         self.assertEqual(pt.count('("My address book", "Todas as máquinas"),'), 1)
 
+    def test_resumo_da_senha_nao_sai_do_aplicativo(self):
+        self.aplicado()
+        texto = self.remendado("flutter/lib/models/ab_model.dart")
+        self.assertNotIn("map['hash']", texto)
+        sync = texto.split("Future<bool> trySyncOnePeer(Peer p, Peer r) async {")[1].split("final body = jsonEncode(map);")[0]
+        for campo in ("username", "hostname", "platform"):
+            self.assertIn("map['%s'] = r.%s;" % (campo, campo), sync)
+        self.assertIn("if (hash.isNotEmpty) return true; // ASSIST", texto)
+        self.assertIn("removePassword(p);\n          removeHash(p); // ASSIST", texto)
+        # esquecer a senha (resumo vazio) continua indo
+        self.assertIn('return await _setPassword({"id": id, "hash": hash});', texto)
+
     def conferir_textos(self):
         pt = "Digite a senha que aparece na tela do cliente"
         de_novo = "Confira com o cliente a senha que está na tela dele agora e tente de novo."
