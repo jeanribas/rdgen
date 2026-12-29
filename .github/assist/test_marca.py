@@ -316,8 +316,7 @@ class MarcaTest(unittest.TestCase):
 
     def test_troca_manual_e_por_tamanho_continuam(self):
         self.aplicado()
-        self.assertNotIn("src/ipc.rs", marca.plano())
-        for rel in ("src/ipc.rs", "flutter/lib/models/server_model.dart"):
+        for rel in ("flutter/lib/models/server_model.dart",):
             self.assertEqual(self.original(rel), self.remendado(rel), rel)
         for rel, trecho in (("flutter/lib/desktop/pages/desktop_home_page.dart",
                              "onPressed: () => bind.mainUpdateTemporaryPassword(),"),
@@ -394,6 +393,49 @@ class MarcaTest(unittest.TestCase):
             for _, velho, _, vezes in trocas:
                 self.assertEqual(vezes, 1)
                 self.assertEqual(texto.count(velho), 1, velho)
+
+    def test_botao_sair_troca_a_senha_antes_de_sair(self):
+        rel = "flutter/lib/desktop/pages/desktop_home_page.dart"
+        for _, velho, _, vezes in marca.SENHA_NO_BOTAO_SAIR:
+            self.assertEqual(vezes, 1)
+            self.assertEqual(self.original(rel).count(velho), 1, velho)
+        self.aplicado()
+        texto = self.remendado(rel)
+        self.assertIn("import 'package:flutter_hbb/common.dart';", texto)
+        # uma saida so na tela principal, e a espera vem antes dela no mesmo onPressed
+        saidas = re.findall(r"SystemNavigator\.pop\(|\bexit\(", texto)
+        self.assertEqual(saidas, ["SystemNavigator.pop(", "exit("])
+        botao = texto[texto.rindex("onPressed:", 0, texto.index("SystemNavigator.pop(")):texto.index("exit(0);")]
+        linhas = [l.split("//")[0].strip() for l in botao.split("\n")]
+        self.assertEqual(linhas[:3], ["onPressed: () async {", "await assistNovaSenhaAoSair();", "SystemNavigator.pop();"])
+
+    def test_troca_da_senha_espera_a_confirmacao(self):
+        rel = "src/ipc.rs"
+        for _, velho, _, vezes in marca.IPC_RS:
+            self.assertEqual(vezes, 1)
+            self.assertEqual(self.original(rel).count(velho), 1, velho)
+        self.aplicado()
+        depois = self.remendado(rel)
+        inicio = depois.index("pub async fn update_temporary_password()")
+        self.assertTrue(depois[:inicio].endswith('#[tokio::main(flavor = "current_thread")]\n'))
+        corpo = depois[inicio:depois.index("\n}\n", inicio)]
+        # uma conexao; pede a troca, pergunta na MESMA e so volta com a resposta
+        self.assertEqual([l.strip() for l in corpo.split("\n")[1:] if not l.strip().startswith("//")], [
+            "const TIMEOUT_MS: u64 = 1_000;",
+            'let mut c = connect(TIMEOUT_MS, "").await?;',
+            'let name = "temporary-password".to_owned();',
+            'c.send(&Data::Config((name.clone(), Some("".to_owned()))))',
+            ".await?;",
+            "c.send(&Data::Config((name.clone(), None))).await?;",
+            "match c.next_timeout(TIMEOUT_MS).await? {",
+            "Some(Data::Config((name2, Some(_)))) if name2 == name => Ok(()),",
+            '_ => bail!("temporary password update not confirmed"),',
+            "}",
+        ])
+        # quem atende continua como no original: a troca na escrita e a resposta na leitura
+        for trecho in ("password::update_temporary_password();",
+                       '} else if name == "temporary-password" {\n                    value = Some(password::temporary_password());'):
+            self.assertEqual(depois.count(trecho), 1, trecho)
 
     def test_janela_aberta_segura_a_religada_no_linux(self):
         rel = "src/platform/linux.rs"

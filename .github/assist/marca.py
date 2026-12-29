@@ -175,6 +175,42 @@ SENHA_AO_ABRIR = [
     ),
 ]
 
+# O botao Sair da tela principal encerra direto (exit no Windows, pop no Linux), sem onActiveWindowChanged.
+SENHA_NO_BOTAO_SAIR = [
+    t(
+        "          onPressed: () {\n"
+        "            SystemNavigator.pop(); // Close the application\n",
+        "          onPressed: () async {\n"
+        "            await assistNovaSenhaAoSair(); // ASSIST: este botao sai sem passar pelo fechamento da janela\n"
+        "            SystemNavigator.pop(); // Close the application\n",
+    ),
+]
+
+# A troca da senha e confirmada: o servico confere o PID de quem pediu, e o programa que sai nao pode morrer antes.
+IPC_RS = [
+    t(
+        "pub fn update_temporary_password() -> ResultType<()> {\n"
+        "    set_config(\"temporary-password\", \"\".to_owned())\n"
+        "}\n",
+        "// ASSIST: espera a confirmacao. O servico confere o PID de quem pede ao aceitar a conexao; o programa que esta saindo\n"
+        "// morria antes e o pedido era recusado sem aviso. A conexao atende em ordem: a resposta vem depois da troca.\n"
+        "#[tokio::main(flavor = \"current_thread\")]\n"
+        "pub async fn update_temporary_password() -> ResultType<()> {\n"
+        "    const TIMEOUT_MS: u64 = 1_000;\n"
+        "    let mut c = connect(TIMEOUT_MS, \"\").await?;\n"
+        "    let name = \"temporary-password\".to_owned();\n"
+        "    c.send(&Data::Config((name.clone(), Some(\"\".to_owned()))))\n"
+        "        .await?;\n"
+        "    c.send(&Data::Config((name.clone(), None))).await?;\n"
+        "    // a resposta traz a senha nova: nao registrar nem devolver\n"
+        "    match c.next_timeout(TIMEOUT_MS).await? {\n"
+        "        Some(Data::Config((name2, Some(_)))) if name2 == name => Ok(()),\n"
+        "        _ => bail!(\"temporary password update not confirmed\"),\n"
+        "    }\n"
+        "}\n",
+    ),
+]
+
 # A6: login do tecnico nao pode travar a conexao. A outra leitura de access_token fica.
 SESSION_RS = [
     t(
@@ -652,6 +688,7 @@ def plano():
         "src/tray.rs": TRAY_RS,
         "src/server/connection.rs": CONEXAO_RS,
         "src/platform/linux.rs": LINUX_RS,
+        "src/ipc.rs": IPC_RS,
         _LIB + "main.dart": SENHA_AO_ABRIR,
     }
     arquivos.update(LANGS)
@@ -660,6 +697,8 @@ def plano():
     # idiomas e telas que ja tinham trocas: as duas listas valem, na ordem
     for rel, trocas in list(AVISOS.items()) + list(ROTULOS.items()) + list(TELAS.items()) + list(SERVICO.items()) + list(RESUMO.items()) + list(LISTA.items()):
         arquivos[rel] = arquivos.get(rel, []) + trocas
+    tela = _LIB + "desktop/pages/desktop_home_page.dart"
+    arquivos[tela] = arquivos[tela] + SENHA_NO_BOTAO_SAIR
     return arquivos
 
 
