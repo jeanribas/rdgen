@@ -653,6 +653,16 @@ jobs:
             fi
 
             # ASSIST: a captura direta do video (drm) nao passa pelo aceite do Wayland; fica fora de proposito
+            # ASSIST: o numero do pacote so cresce. Com o mesmo 1.5.5, dnf e apt dizem "ja instalado" e nao trocam nada.
+            # A versao que o aplicativo mostra continua a mesma.
+            NPACOTE="${{ github.run_number }}"
+            sed -i "s/^Version: %s$/Version: %s-$NPACOTE/" build.py
+            grep -q "^Version: %s-$NPACOTE$" build.py || { echo "::error::nao pus o numero do pacote no build.py"; exit 1; }
+            for spec in ./res/rpm-flutter.spec ./res/rpm-flutter-suse.spec; do
+              sed -i "s/^\(Release:[[:space:]]*\).*/\1$NPACOTE/" "$spec"
+              grep -q "^Release:[[:space:]]*$NPACOTE$" "$spec" || { echo "::error::nao pus o numero do pacote no $spec"; exit 1; }
+            done
+
             NODRM=""; if grep -q -- '--no-drm' build.py; then NODRM="--no-drm"; fi
             python3 ./build.py --flutter --skip-cargo $NODRM
             for name in *.deb; do
@@ -697,6 +707,16 @@ jobs:
                 mv "$name" /workspace/output/"${{ env.filename }}-suse-${{ matrix.job.arch }}.rpm"
             done
 
+            # ASSIST: cada pacote tem de ter saido com o numero desta compilacao
+            for p in /workspace/output/*.deb /workspace/output/*.rpm; do
+              case "$p" in
+                *.deb) versao=$(dpkg-deb -f "$p" Version) || { echo "::error::nao deu para ler a versao de $p"; exit 1; } ;;
+                *) versao=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "$p") || { echo "::error::nao deu para ler a versao de $p"; exit 1; } ;;
+              esac
+              echo "$p: $versao"
+              [[ "$versao" =~ ^[0-9]+\.[0-9]+\.[0-9]+-$NPACOTE$ ]] || { echo "::error::$p saiu como $versao, sem o numero $NPACOTE"; exit 1; }
+            done
+
             # ASSIST: nenhum pacote x86_64 pode levar a captura direta do video
             if [ "${{ matrix.job.arch }}" = "x86_64" ]; then
               for p in /workspace/output/*.deb /workspace/output/*.rpm; do
@@ -711,6 +731,13 @@ jobs:
       # only x86_64 for arch since we can not find newest arm64 docker image to build
       # old arch image does not make sense for arch since it is "arch" which always update to date
       # and failed to makepkg arm64 on x86_64
+      # ASSIST: fora do passo abaixo, que tem continue-on-error: aqui a falta tem de parar a receita
+      - name: Numero do pacote do Arch
+        if: matrix.job.arch == 'x86_64' && env.UPLOAD_ARTIFACT == 'true' && env.VERSION != 'master'
+        run: |
+          sed -i "s/^pkgrel=.*/pkgrel=${{ github.run_number }}/" res/PKGBUILD
+          grep -qx "pkgrel=${{ github.run_number }}" res/PKGBUILD || { echo "::error::nao pus o numero do pacote no PKGBUILD"; exit 1; }
+
       - name: Patch archlinux PKGBUILD
         continue-on-error: true
         if: matrix.job.arch == 'x86_64' && env.UPLOAD_ARTIFACT == 'true' && env.VERSION != 'master'
@@ -733,7 +760,7 @@ jobs:
         continue-on-error: true
         if:  matrix.job.arch == 'x86_64' && env.UPLOAD_ARTIFACT == 'true' && env.VERSION != 'master'
         run: |
-          cp ./res/rustdesk-${{ env.VERSION }}-0-x86_64.pkg.tar.zst ./output/${{ env.filename }}-${{ matrix.job.arch }}.pkg.tar.zst
+          cp ./res/rustdesk-${{ env.VERSION }}-${{ github.run_number }}-x86_64.pkg.tar.zst ./output/${{ env.filename }}-${{ matrix.job.arch }}.pkg.tar.zst
 
       - name: Upload custom client as workflow artifact (ASSIST artifact mode)
         if: ${{ env.rdgen == 'artifact' }}
