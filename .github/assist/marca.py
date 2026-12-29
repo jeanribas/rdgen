@@ -451,7 +451,11 @@ TELAS = {
             "      height: 34,\n"
             "      child: Align(\n"
             "        alignment: Alignment.centerLeft,\n"
-            "        child: Text(translate('assist-update-to-see-password'),\n"
+            "        child: Text(\n"
+            "            // sem o servico registrado, o cartao abaixo e o de instalar o servico, nao o de atualizar\n"
+            "            translate(bind.mainIsInstalledDaemon(prompt: false)\n"
+            "                ? 'assist-update-to-see-password'\n"
+            "                : 'assist-follow-to-see-password'),\n"
             "            maxLines: 2, style: TextStyle(fontSize: 15, height: 1.1)),\n"
             "      ),\n"
             "    );\n"
@@ -552,6 +556,17 @@ RESUMO = {
     ],
 }
 
+# T03.2: frase neutra para quando o cartao na tela e o de instalar o servico.
+SERVICO = {
+    "src/lang/%s.rs" % idioma: [t(_FIM_LANG, '        ("assist-follow-to-see-password", "%s"),\n' % frase + _FIM_LANG)]
+    for idioma, frase in (
+        ("pt_BR", "Siga o aviso abaixo para ver a senha"),
+        ("pt_PT", "Siga o aviso abaixo para ver a senha"),
+        ("en", "Follow the notice below to see the password"),
+        ("es", "Siga el aviso de abajo para ver la contraseña"),
+    )
+}
+
 def plano():
     arquivos = {
         "src/common.rs": COMMON_RS,
@@ -565,7 +580,7 @@ def plano():
     arquivos.update(CORES)
     arquivos[_LIB + "common.dart"] = arquivos[_LIB + "common.dart"] + SENHA_AO_FECHAR
     # idiomas e telas que ja tinham trocas: as duas listas valem, na ordem
-    for rel, trocas in list(AVISOS.items()) + list(ROTULOS.items()) + list(TELAS.items()) + list(RESUMO.items()) + list(LISTA.items()):
+    for rel, trocas in list(AVISOS.items()) + list(ROTULOS.items()) + list(TELAS.items()) + list(SERVICO.items()) + list(RESUMO.items()) + list(LISTA.items()):
         arquivos[rel] = arquivos.get(rel, []) + trocas
     return arquivos
 

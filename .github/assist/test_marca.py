@@ -251,7 +251,8 @@ class MarcaTest(unittest.TestCase):
         tela = ler("flutter/lib/desktop/pages/desktop_home_page.dart")
         self.assertRegex(tela, r"if \(!isInstalledOutdated\(\) \|\|\s*gFFI\.serverModel\.serverPasswd\.text != "
                                 r"translate\('Generating \.\.\.'\)\) \{\s*return password;")
-        self.assertIn("translate('assist-update-to-see-password')", tela)
+        self.assertRegex(tela, r"translate\(bind\.mainIsInstalledDaemon\(prompt: false\)\s*"
+                                r"\? 'assist-update-to-see-password'\s*: 'assist-follow-to-see-password'\)")
         quadro = tela.split("buildPasswordBoard2(BuildContext context, ServerModel model) {")[1].split("buildTip(")[0]
         # campo, duplo clique e icones ficam todos dentro do que o aviso substitui
         dentro = quadro.split("_passwordUnlessOutdated(Row(")[1].split("                  )),\n")[0]
@@ -429,6 +430,15 @@ class MarcaTest(unittest.TestCase):
         self.assertIn("removePassword(p);\n          removeHash(p); // ASSIST", texto)
         # esquecer a senha (resumo vazio) continua indo
         self.assertIn('return await _setPassword({"id": id, "hash": hash});', texto)
+
+    def test_aviso_quando_o_cartao_e_o_do_servico(self):
+        self.aplicado()
+        for idioma, frase in (("pt_BR", "Siga o aviso abaixo para ver a senha"),
+                              ("pt_PT", "Siga o aviso abaixo para ver a senha"),
+                              ("en", "Follow the notice below to see the password"),
+                              ("es", "Siga el aviso de abajo para ver la contraseña")):
+            self.assertEqual(self.remendado("src/lang/%s.rs" % idioma)
+                             .count('("assist-follow-to-see-password", "%s"),' % frase), 1, idioma)
 
     def conferir_textos(self):
         pt = "Digite a senha que aparece na tela do cliente"
