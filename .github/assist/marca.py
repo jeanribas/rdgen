@@ -696,18 +696,8 @@ _CONTROLE_ES = (
 )
 _AVISO_MAC = (
     "Falta uma permissão do Mac. O teclado funciona, mas símbolos e acentos podem sair trocados. "
-    "Libere na tela inicial do ASSIST-Tecnico."
+    "Libere na tela inicial do ASSIST-Tecnico e abra o app de novo."
 )
-
-
-def _aviso_dart(recuo):
-    """Chamada do aviso de permissao do Mac (mesmo texto nas duas telas)."""
-    return (
-        recuo + "showToast(\n"
-        + recuo + "    '" + _AVISO_MAC + "',\n"
-        + recuo + "    timeout: const Duration(seconds: 8));\n"
-    )
-
 
 # Cartao de Permissoes: o app que so controla tambem mostra a permissao de controle, que o tap de teclado exige.
 HOME_CARTAO = [
@@ -727,14 +717,15 @@ HOME_CARTAO = [
     ),
 ]
 
-# Barra da sessao: o modo que a pessoa escolhe fica salvo para o computador remoto; a fonte 1 sem permissao avisa.
+# Barra da sessao: no Mac, o modo escolhido vale por computador remoto (so com a fonte 2 fora de uso: a fonte 2
+# nao mostra a escolha, que e so o modo mapa). A fonte 1 sem a permissao, ou uma fonte 2 nao escolhida, avisa.
 TOOLBAR_DART = [
     t(
         "        if (value == null) return;\n"
         "        await bind.sessionSetKeyboardMode(\n",
         "        if (value == null) return;\n"
         "        // ASSIST: no Mac a escolha fica salva para este computador remoto; sem ela, vale o modo traduzido\n"
-        "        if (isMacOS) {\n"
+        "        if (isMacOS && !isInputSourceFlutter) {\n"
         "          await bind.sessionPeerOption(\n"
         "              sessionId: ffi.sessionId, name: 'assist-modo-escolhido', value: value);\n"
         "        }\n"
@@ -743,15 +734,15 @@ TOOLBAR_DART = [
     t(
         "                  await stateGlobal.setInputSource(ffi.sessionId, v);\n",
         "                  await stateGlobal.setInputSource(ffi.sessionId, v);\n"
-        "                  // ASSIST: a fonte 1 sem a permissao de controle nao captura o teclado; avisa na hora\n"
-        "                  if (isMacOS && v == 'Input source 1' &&\n"
-        "                      !bind.mainIsProcessTrusted(prompt: false)) {\n"
-        + _aviso_dart("                    ")
-        + "                  }\n",
+        "                  // ASSIST: se a fonte que ficou em uso nao e a escolhida, o aviso diz o que falta\n"
+        "                  if (isMacOS) {\n"
+        "                    stateGlobal.getInputSource(force: true);\n"
+        "                    assistAvisarTecladoMac();\n"
+        "                  }\n",
     ),
 ]
 
-# Janela remota: aviso uma vez ao abrir; e a permissao dada com a janela aberta vale sem reabrir.
+# Janela remota: avalia o aviso depois de reler a fonte; a permissao dada com a janela aberta vale sem reabrir.
 REMOTE_DART = [
     t(
         "    if (isMacOS) stateGlobal.getInputSource(force: true);\n",
@@ -766,10 +757,43 @@ REMOTE_DART = [
         "          _ffi.ffiModel.pi.platform, _ffi.dialogManager);\n",
         "      showKBLayoutTypeChooserIfNeeded(\n"
         "          _ffi.ffiModel.pi.platform, _ffi.dialogManager);\n"
-        "      // ASSIST: sem a permissao de controle o teclado sai com simbolos trocados; avisa uma vez, 8 s\n"
-        "      if (isMacOS && !bind.mainIsProcessTrusted(prompt: false)) {\n"
-        + _aviso_dart("        ")
-        + "      }\n",
+        "      // ASSIST: o aviso so vale depois de reler a fonte que ficou em uso\n"
+        "      if (isMacOS) {\n"
+        "        stateGlobal.getInputSource(force: true);\n"
+        "        assistAvisarTecladoMac();\n"
+        "      }\n",
+    ),
+]
+
+# common.dart: uma funcao para o aviso, usada nas duas telas (texto e showToast nao se repetem)
+COMUM_TECLADO = [
+    t(
+        "void showToast(String text,\n",
+        "// ASSIST: no Mac, a fonte 2 (modo mapa) sem a pessoa a ter escolhido: simbolos e acentos podem sair trocados\n"
+        "const String kAssistAvisoTeclado = '" + _AVISO_MAC + "';\n"
+        "\n"
+        "void assistAvisarTecladoMac() {\n"
+        "  if (!isMacOS || !isInputSourceFlutter) return;\n"
+        "  final escolheu = bind.mainGetLocalOption(key: 'assist-fonte-escolhida') == 'Y' &&\n"
+        "      bind.mainGetLocalOption(key: 'input-source') == 'Input source 2';\n"
+        "  if (escolheu) return;\n"
+        "  showToast(kAssistAvisoTeclado, timeout: const Duration(seconds: 8));\n"
+        "}\n"
+        "\n"
+        "void showToast(String text,\n",
+    ),
+]
+
+# atalho de teclado do modo: grava a mesma escolha que a barra
+ATALHO_DART = [
+    t(
+        "      await bind.sessionSetKeyboardMode(sessionId: sessionId, value: mode);\n",
+        "      // ASSIST: a escolha pelo atalho vale como a da barra, no Mac com a fonte 2 fora de uso\n"
+        "      if (isMacOS && !isInputSourceFlutter) {\n"
+        "        await bind.sessionPeerOption(\n"
+        "            sessionId: sessionId, name: 'assist-modo-escolhido', value: mode);\n"
+        "      }\n"
+        "      await bind.sessionSetKeyboardMode(sessionId: sessionId, value: mode);\n",
     ),
 ]
 
@@ -812,7 +836,10 @@ _INIT_MAC_NOVO = (
     "        #[cfg(target_os = \"macos\")]\n"
     "        if !pode_capturar() {\n"
     "            log::error!(\"init_input_source, sem permissao de controle ou de monitoramento de entrada\");\n"
-    "            super::IS_RDEV_ENABLED.store(false, super::Ordering::SeqCst);\n"
+    "            // ASSIST: se a captura estava ligada, o tap morreu e IS_GRAB_STARTED impede outra: fica na 2 ate reabrir\n"
+            "            if super::IS_RDEV_ENABLED.swap(false, super::Ordering::SeqCst) {\n"
+            "                super::CAPTURA_RECUSADA.store(true, super::Ordering::SeqCst);\n"
+            "            }\n"
     "            return;\n"
     "        }\n"
 )
@@ -909,8 +936,13 @@ MODO_RS = [
 CONTA_RS = [
     t(
         '        log::info!("Request oidc auth result: {:?}", &auth_request_res);\n',
-        "        // ASSIST: a resposta traz o codigo da autorizacao; no log so fica se deu certo ou nao\n"
-        '        log::info!("Request oidc auth result: {}", if auth_request_res.is_ok() { "ok" } else { "falhou" });\n',
+        "        // ASSIST: a resposta traz o codigo da autorizacao; no log so o resultado, nunca o conteudo\n"
+        "        let resultado = match &auth_request_res {\n"
+        "            Ok(HbbHttpResponse::Data(_)) => \"ok\",\n"
+        "            Ok(_) => \"erro do servidor\",\n"
+        "            Err(_) => \"falhou\",\n"
+        "        };\n"
+        '        log::info!("Request oidc auth result: {}", resultado);\n',
     ),
 ]
 
@@ -922,6 +954,8 @@ TECLADO_MAC = {
     _LIB + "desktop/pages/desktop_home_page.dart": HOME_CARTAO,
     _LIB + "desktop/widgets/remote_toolbar.dart": TOOLBAR_DART,
     _LIB + "desktop/pages/remote_page.dart": REMOTE_DART,
+    _LIB + "common.dart": COMUM_TECLADO,
+    _LIB + "models/shortcut_model.dart": ATALHO_DART,
     "src/lang/pt_BR.rs": [lang("config_acc", _CONTROLE_PT)],
     "src/lang/en.rs": [lang("config_acc", _CONTROLE_EN)],
     "src/lang/es.rs": [lang("config_acc", _CONTROLE_ES)],

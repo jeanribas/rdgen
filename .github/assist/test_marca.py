@@ -638,7 +638,8 @@ class MarcaTest(unittest.TestCase):
         # nenhum caminho do init grava a opcao: gravar a fonte 2 deixava a pessoa nela para sempre
         self.assertNotIn("set_local_option", corpo)
         self.assertIn("if !pode_capturar() {", corpo)
-        self.assertIn("IS_RDEV_ENABLED.store(false", corpo)
+        self.assertIn("if super::IS_RDEV_ENABLED.swap(false, super::Ordering::SeqCst) {", corpo)
+        self.assertIn("super::CAPTURA_RECUSADA.store(true", corpo)
 
     def test_fonte_gravada_sem_escolha_e_ignorada(self):
         self.aplicado()
@@ -674,7 +675,8 @@ class MarcaTest(unittest.TestCase):
     def test_menu_do_teclado_espera_a_gravacao_do_modo(self):
         self.aplicado()
         barra = self.remendado("flutter/lib/desktop/widgets/remote_toolbar.dart")
-        self.assertIn("          await bind.sessionPeerOption(\n"
+        self.assertIn("        if (isMacOS && !isInputSourceFlutter) {\n"
+                      "          await bind.sessionPeerOption(\n"
                       "              sessionId: ffi.sessionId, name: 'assist-modo-escolhido', value: value);", barra)
 
     def test_modo_traduzido_so_mac_com_windows(self):
@@ -699,8 +701,13 @@ class MarcaTest(unittest.TestCase):
         texto = self.remendado("src/hbbs_http/account.rs")
         self.assertNotIn('"Request oidc auth result: {:?}"', texto)
         self.assertEqual(texto.count("Request oidc auth result"), 1)
-        self.assertIn('log::info!("Request oidc auth result: {}", if auth_request_res.is_ok() { "ok" } else { "falhou" });',
-                      texto)
+        bloco = texto.split("let resultado = match &auth_request_res {\n")[1].split("        };\n")[0]
+        self.assertEqual([l.strip() for l in bloco.splitlines()], [
+            "Ok(HbbHttpResponse::Data(_)) => \"ok\",",
+            "Ok(_) => \"erro do servidor\",",
+            "Err(_) => \"falhou\",",
+        ])
+        self.assertIn('log::info!("Request oidc auth result: {}", resultado);', texto)
 
     def test_textos_do_cartao_de_controle(self):
         self.aplicado()
@@ -729,6 +736,88 @@ class MarcaTest(unittest.TestCase):
                     with open(os.path.join(FONTE, rel), "rb") as f:
                         antes = f.read()
                     self.assertEqual(depois, antes, rel)
+
+    def test_janela_remota_reavalia_a_fonte_antes_do_aviso(self):
+        self.aplicado()
+        remota = self.remendado("flutter/lib/desktop/pages/remote_page.dart")
+        self.assertIn("      bind.mainInitInputSource();\n      stateGlobal.getInputSource(force: true);\n", remota)
+        primeiro = remota.split("showKBLayoutTypeChooserIfNeeded(")[1].split("\n    });")[0]
+        self.assertIn("stateGlobal.getInputSource(force: true);\n        assistAvisarTecladoMac();", primeiro)
+
+    def test_aviso_e_uma_funcao_so_em_common(self):
+        self.aplicado()
+        comum = self.remendado("flutter/lib/common.dart")
+        self.assertEqual(comum.count("void assistAvisarTecladoMac() {"), 1)
+        self.assertIn("const String kAssistAvisoTeclado = 'Falta uma permissão do Mac. O teclado funciona, mas símbolos "
+                      "e acentos podem sair trocados. Libere na tela inicial do ASSIST-Tecnico e abra o app de novo.';",
+                      comum)
+        corpo = comum.split("void assistAvisarTecladoMac() {\n")[1].split("\n}\n")[0]
+        self.assertIn("if (!isMacOS || !isInputSourceFlutter) return;", corpo)
+        self.assertIn("bind.mainGetLocalOption(key: 'assist-fonte-escolhida') == 'Y'", corpo)
+        self.assertIn("bind.mainGetLocalOption(key: 'input-source') == 'Input source 2'", corpo)
+        self.assertIn("showToast(kAssistAvisoTeclado, timeout: const Duration(seconds: 8));", corpo)
+        for rel in ("flutter/lib/desktop/pages/remote_page.dart", "flutter/lib/desktop/widgets/remote_toolbar.dart"):
+            self.assertNotIn("Falta uma permissão do Mac", self.remendado(rel), rel)
+
+    def test_atalho_do_modo_grava_a_escolha_no_mac(self):
+        self.aplicado()
+        atalho = self.remendado("flutter/lib/models/shortcut_model.dart")
+        self.assertIn("      if (isMacOS && !isInputSourceFlutter) {\n"
+                      "        await bind.sessionPeerOption(\n"
+                      "            sessionId: sessionId, name: 'assist-modo-escolhido', value: mode);\n"
+                      "      }\n"
+                      "      await bind.sessionSetKeyboardMode(sessionId: sessionId, value: mode);", atalho)
+
+    def test_regras_do_teclado_em_rust(self):
+        """Extrai do codigo remendado o input_source e o trecho de get_keyboard_mode e roda com dublês."""
+        if sys.platform != "darwin":
+            self.skipTest("as regras de teclado rodam so no macOS (cfg target_os)")
+        if not shutil.which("rustc"):
+            self.skipTest("precisa de rustc")
+        self.aplicado()
+        teclado = self.remendado("src/keyboard.rs")
+        modo = self.remendado("src/ui_session_interface.rs")
+        decls = []
+        for nome in ("IS_RDEV_ENABLED", "CAPTURA_RECUSADA"):
+            m = re.search(r"^static %s: [^\n]*" % nome, teclado, re.M)
+            self.assertIsNotNone(m, nome)
+            decls.append("pub " + m.group(0))
+        # o modulo inteiro, por contagem de chaves: o arquivo tem mais itens depois dele
+        i = teclado.index("pub mod input_source {")
+        profundidade = 0
+        for k in range(i, len(teclado)):
+            if teclado[k] == "{":
+                profundidade += 1
+            elif teclado[k] == "}":
+                profundidade -= 1
+                if profundidade == 0:
+                    break
+        input_source = teclado[i:k + 1]
+        inicio = modo.index('        #[cfg(all(target_os = "macos", feature = "flutter"))]\n        if platform')
+        bloco_modo = modo[inicio:modo.index("        // Saved keyboard mode still exists", inicio)]
+        with open(os.path.join(AQUI, "fixtures", "regras_teclado_molde.rs"), encoding="utf-8") as f:
+            molde = f.read()
+        harness = (molde.replace("//@DECLS@", "\n".join(decls))
+                   .replace("//@INPUT_SOURCE@", input_source)
+                   .replace("//@MODO@", bloco_modo))
+        arq = os.path.join(self.tmp, "regras.rs")
+        with open(arq, "w", encoding="utf-8") as f:
+            f.write(harness)
+        with open(os.path.join(AQUI, "fixtures", "hbb_common_molde.rs"), encoding="utf-8") as f:
+            hbb = os.path.join(self.tmp, "hbb_common.rs")
+            with open(hbb, "w", encoding="utf-8") as g:
+                g.write(f.read())
+        rlib = os.path.join(self.tmp, "libhbb_common.rlib")
+        r0 = subprocess.run(["rustc", "--edition", "2021", "--crate-type", "lib", "--crate-name", "hbb_common",
+                             "-o", rlib, hbb], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r0.returncode, 0, r0.stderr[-3000:])
+        exe = os.path.join(self.tmp, "regras")
+        r = subprocess.run(["rustc", "--edition", "2021", "--test", "--cfg", 'feature="flutter"',
+                            "--extern", "hbb_common=" + rlib, "-o", exe, arq],
+                           capture_output=True, text=True, timeout=170)
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        t = subprocess.run([exe, "--test-threads=1"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(t.returncode, 0, t.stdout[-3000:] + t.stderr[-1000:])
 
 
 SHA1_ASSIST = "b33b3b9c9133949c50a1f39c0792f912d2923f5d"  # sha1 de exemplo (fixture); o de verdade nao esta no repo
@@ -895,9 +984,12 @@ class AssinaturaMacTest(unittest.TestCase):
         self.assertIn('bash "$RUNNER_TEMP/assist/assina_mac.sh" "$TARGET_APP"', passo)
         self.assertIn("ASSIST_MAC_P12_BASE64: ${{ secrets.ASSIST_MAC_P12_BASE64 }}", passo)
         self.assertIn("ASSIST_MAC_P12_SENHA: ${{ secrets.ASSIST_MAC_P12_SENHA }}", passo)
-        self.assertNotIn("MACOS_P12_PASSWORD", passo)
+        # um caminho so de assinatura: o passo roda sempre, sem if que o desligue
+        self.assertNotIn("if:", passo)
         self.assertNotIn("Ad-hoc", passo)
-        self.assertNotIn("--sign -", receita)
+        # o caminho antigo (rcodesign com MACOS_P12_BASE64) saiu de vez
+        for antigo in ("MACOS_P12", "rcodesign", "--sign -", "apple-codesign"):
+            self.assertNotIn(antigo, receita)
 
     def test_script_tem_sintaxe_valida(self):
         r = subprocess.run(["bash", "-n", self.SCRIPT_SH], capture_output=True, text=True)
@@ -907,6 +999,7 @@ class AssinaturaMacTest(unittest.TestCase):
     def test_script_passa_no_shellcheck(self):
         r = subprocess.run(["shellcheck", self.SCRIPT_SH], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
