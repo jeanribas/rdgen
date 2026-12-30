@@ -236,3 +236,12 @@ fn linux_e_mac_na_outra_ponta_seguem_o_original() {
     assert_eq!(Session.modo("Linux".to_string(), 1), "ORIGINAL");
     assert_eq!(Session.modo("Mac OS".to_string(), 1), "ORIGINAL");
 }
+
+#[test]
+fn monitoramento_negado_fica_na_2() {
+    let _g = trava();
+    platform::macos::INPUT_MON.store(false, Ordering::SeqCst);
+    init_input_source();
+    assert_eq!(get_cur_session_input_source(), "Input source 2");
+    assert_eq!(START_CALLS.load(Ordering::SeqCst), 0);
+}

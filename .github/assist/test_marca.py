@@ -741,23 +741,29 @@ class MarcaTest(unittest.TestCase):
         self.aplicado()
         remota = self.remendado("flutter/lib/desktop/pages/remote_page.dart")
         self.assertIn("      bind.mainInitInputSource();\n      stateGlobal.getInputSource(force: true);\n", remota)
+        # so avisa na mudanca de 1 para 2 ao reler, nao a cada foco
+        self.assertIn("if (antes == 'Input source 1') assistAvisarTecladoMac();", remota)
+        self.assertIn("final antes = stateGlobal.getInputSource();", remota)
         primeiro = remota.split("showKBLayoutTypeChooserIfNeeded(")[1].split("\n    });")[0]
         self.assertIn("stateGlobal.getInputSource(force: true);\n        assistAvisarTecladoMac();", primeiro)
 
     def test_aviso_e_uma_funcao_so_em_common(self):
         self.aplicado()
         comum = self.remendado("flutter/lib/common.dart")
-        self.assertEqual(comum.count("void assistAvisarTecladoMac() {"), 1)
+        self.assertEqual(comum.count("void assistAvisarTecladoMac({bool pediuFonte1 = false}) {"), 1)
         self.assertIn("const String kAssistAvisoTeclado = 'Falta uma permissão do Mac. O teclado funciona, mas símbolos "
                       "e acentos podem sair trocados. Libere na tela inicial do ASSIST-Tecnico e abra o app de novo.';",
                       comum)
-        corpo = comum.split("void assistAvisarTecladoMac() {\n")[1].split("\n}\n")[0]
+        corpo = comum.split("void assistAvisarTecladoMac({bool pediuFonte1 = false}) {\n")[1].split("\n}\n")[0]
+        self.assertIn("if (escolheu && !pediuFonte1) return;", corpo)
         self.assertIn("if (!isMacOS || !isInputSourceFlutter) return;", corpo)
         self.assertIn("bind.mainGetLocalOption(key: 'assist-fonte-escolhida') == 'Y'", corpo)
         self.assertIn("bind.mainGetLocalOption(key: 'input-source') == 'Input source 2'", corpo)
         self.assertIn("showToast(kAssistAvisoTeclado, timeout: const Duration(seconds: 8));", corpo)
         for rel in ("flutter/lib/desktop/pages/remote_page.dart", "flutter/lib/desktop/widgets/remote_toolbar.dart"):
             self.assertNotIn("Falta uma permissão do Mac", self.remendado(rel), rel)
+        barra = self.remendado("flutter/lib/desktop/widgets/remote_toolbar.dart")
+        self.assertIn("assistAvisarTecladoMac(pediuFonte1: v == 'Input source 1');", barra)
 
     def test_atalho_do_modo_grava_a_escolha_no_mac(self):
         self.aplicado()

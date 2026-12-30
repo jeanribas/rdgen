@@ -737,7 +737,7 @@ TOOLBAR_DART = [
         "                  // ASSIST: se a fonte que ficou em uso nao e a escolhida, o aviso diz o que falta\n"
         "                  if (isMacOS) {\n"
         "                    stateGlobal.getInputSource(force: true);\n"
-        "                    assistAvisarTecladoMac();\n"
+        "                    assistAvisarTecladoMac(pediuFonte1: v == 'Input source 1');\n"
         "                  }\n",
     ),
 ]
@@ -748,8 +748,11 @@ REMOTE_DART = [
         "    if (isMacOS) stateGlobal.getInputSource(force: true);\n",
         "    if (isMacOS) {\n"
         "      // ASSIST: a permissao dada com a janela aberta vale sem reabrir: reavalia a fonte antes de ler\n"
+        "      final antes = stateGlobal.getInputSource();\n"
         "      bind.mainInitInputSource();\n"
         "      stateGlobal.getInputSource(force: true);\n"
+        "      // ASSIST: so na mudanca de 1 para 2 (a permissao saiu com a janela aberta), nao a cada foco\n"
+        "      if (antes == 'Input source 1') assistAvisarTecladoMac();\n"
         "    }\n",
     ),
     t(
@@ -772,11 +775,11 @@ COMUM_TECLADO = [
         "// ASSIST: no Mac, a fonte 2 (modo mapa) sem a pessoa a ter escolhido: simbolos e acentos podem sair trocados\n"
         "const String kAssistAvisoTeclado = '" + _AVISO_MAC + "';\n"
         "\n"
-        "void assistAvisarTecladoMac() {\n"
+        "void assistAvisarTecladoMac({bool pediuFonte1 = false}) {\n"
         "  if (!isMacOS || !isInputSourceFlutter) return;\n"
         "  final escolheu = bind.mainGetLocalOption(key: 'assist-fonte-escolhida') == 'Y' &&\n"
         "      bind.mainGetLocalOption(key: 'input-source') == 'Input source 2';\n"
-        "  if (escolheu) return;\n"
+        "  if (escolheu && !pediuFonte1) return;\n"
         "  showToast(kAssistAvisoTeclado, timeout: const Duration(seconds: 8));\n"
         "}\n"
         "\n"
