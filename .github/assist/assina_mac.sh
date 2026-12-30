@@ -13,22 +13,34 @@ erro() {
 app="${1:-}"
 [ -n "$app" ] && [ -d "$app" ] || erro "informe o .app a assinar"
 [ -n "${ASSIST_MAC_P12_BASE64:-}" ] && [ -n "${ASSIST_MAC_P12_SENHA:-}" ] \
-  || erro "faltam os segredos MACOS_P12_BASE64 e MACOS_P12_PASSWORD"
+  || erro "faltam os segredos ASSIST_MAC_P12_BASE64 e ASSIST_MAC_P12_SENHA"
 [ -n "${RUNNER_TEMP:-}" ] || erro "RUNNER_TEMP nao definido (o script so roda no runner do GitHub)"
 
 aqui="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 arquivo_sha1="$aqui/mac-certificado.sha1"
-[ -f "$arquivo_sha1" ] || erro "falta $arquivo_sha1 (sha1 do certificado da marca); sem ele nao assina"
-# sha1 em maiuscula, sem espacos: o mesmo formato que o codesign mostra no requisito
-esperado="$(tr -d '[:space:]' < "$arquivo_sha1" | tr 'a-f' 'A-F')"
+[ -f "$arquivo_sha1" ] || erro "falta $arquivo_sha1 (sha1 do certificado da ASSIST); sem ele nao assina"
+# sha1 em minuscula, sem espacos: e assim que o codesign mostra no requisito
+esperado="$(tr -d '[:space:]' < "$arquivo_sha1" | tr 'A-F' 'a-f')"
 [ -n "$esperado" ] || erro "$arquivo_sha1 esta vazio"
 
 p12="$RUNNER_TEMP/assist-marca-$$.p12"
 chaveiro="$RUNNER_TEMP/assist-marca-$$.keychain-db"
 senha_chaveiro="$(openssl rand -hex 24)"
 
-# apaga o certificado e o chaveiro temporario em qualquer saida, inclusive erro
+# lista de busca de chaveiros como estava (uma linha por chaveiro, entre aspas): volta no fim, em qualquer saida
+anteriores=()
+while IFS= read -r linha; do
+  linha="${linha#*\"}"
+  linha="${linha%\"*}"
+  if [ -n "$linha" ]; then anteriores+=("$linha"); fi
+done < <(security list-keychains -d user)
+trocou_lista=0
+
+# apaga o certificado, o chaveiro temporario e restaura a lista em qualquer saida, inclusive erro
 limpar() {
+  if [ "$trocou_lista" = 1 ]; then
+    security list-keychains -d user -s ${anteriores[@]+"${anteriores[@]}"} >/dev/null 2>&1 || true
+  fi
   rm -f "$p12"
   security delete-keychain "$chaveiro" >/dev/null 2>&1 || true
 }
@@ -45,16 +57,17 @@ if ! security import "$p12" -k "$chaveiro" -P "$ASSIST_MAC_P12_SENHA" -T /usr/bi
   erro "nao importou o certificado (senha do p12 errada ou arquivo invalido)"
 fi
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$senha_chaveiro" "$chaveiro" >/dev/null
+security list-keychains -d user -s "$chaveiro" ${anteriores[@]+"${anteriores[@]}"}
+trocou_lista=1
 
 codesign --force --deep --preserve-metadata=entitlements --sign "$esperado" --keychain "$chaveiro" "$app" \
-  || erro "codesign nao assinou com o certificado da marca"
+  || erro "codesign nao assinou com o certificado da ASSIST"
 
 requisito="$(codesign -d -r- "$app" 2>&1)" || erro "nao leu o requisito de assinatura do app"
-requisito="$(printf '%s' "$requisito" | tr 'a-f' 'A-F')"
 case "$requisito" in
   *"certificate leaf = H\"$esperado\""*) ;;
-  *) erro "o app nao saiu com o certificado da marca (sha1 esperado $esperado)" ;;
+  *) erro "o app nao saiu com o certificado da ASSIST (sha1 esperado $esperado)" ;;
 esac
 
 codesign --verify --deep "$app" || erro "a assinatura nao passou na conferencia (codesign --verify --deep)"
-echo "assina_mac.sh: $app assinado com o certificado da marca"
+echo "assina_mac.sh: $app assinado com o certificado da ASSIST"

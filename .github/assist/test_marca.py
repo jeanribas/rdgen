@@ -1,4 +1,5 @@
 """Testes do marca.py. RUSTDESK_FONTE=<codigo 1.5.5> python -m unittest test_marca"""
+import base64
 import os
 import re
 import shutil
@@ -663,13 +664,18 @@ class MarcaTest(unittest.TestCase):
     def test_falha_da_captura_desliga_a_fonte_1(self):
         self.aplicado()
         texto = self.remendado("src/keyboard.rs")
-        guarda = texto.split("\nfn start_grab_loop() {\n")[1]
-        self.assertLess(guarda.index("CAPTURA_RECUSADA.load"), guarda.index("std::thread::spawn(move || {"))
-        self.assertIn("CAPTURA_ATIVA.swap(true", guarda)
         bloco = texto.split("        if let Err(error) = rdev::grab(func) {\n")[1].split("    });\n")[0]
         self.assertIn('log::error!("rdev Error: {:?}", error);', bloco)
         self.assertLess(bloco.index("CAPTURA_RECUSADA.store(true"), bloco.index("IS_RDEV_ENABLED.store(false"))
-        self.assertIn("CAPTURA_ATIVA.store(false", bloco)
+        # a unica guarda de inicio e a do IS_GRAB_STARTED, que ja existe no original: nada de CAPTURA_ATIVA
+        self.assertNotIn("CAPTURA_ATIVA", texto)
+        self.assertEqual(texto.count("static CAPTURA_RECUSADA"), 1)
+
+    def test_menu_do_teclado_espera_a_gravacao_do_modo(self):
+        self.aplicado()
+        barra = self.remendado("flutter/lib/desktop/widgets/remote_toolbar.dart")
+        self.assertIn("          await bind.sessionPeerOption(\n"
+                      "              sessionId: ffi.sessionId, name: 'assist-modo-escolhido', value: value);", barra)
 
     def test_modo_traduzido_so_mac_com_windows(self):
         self.aplicado()
@@ -725,22 +731,172 @@ class MarcaTest(unittest.TestCase):
                     self.assertEqual(depois, antes, rel)
 
 
+SHA1_ASSIST = "b33b3b9c9133949c50a1f39c0792f912d2923f5d"  # sha1 de exemplo (fixture); o de verdade nao esta no repo
+SENHA_P12 = "senha-do-p12-de-teste-93817"
+CHAVEIRO_ANTIGO = ["/Users/teste/Library/Keychains/login.keychain-db", "/Users/teste/Library/Keychains/outro.keychain"]
+
+# Falsos no PATH: nenhum chaveiro real e tocado. Cada chamada vai para FAKE_LOG.
+FAKE_SECURITY = """#!/usr/bin/env bash
+echo "security $*" >> "$FAKE_LOG"
+if [ "$1" = list-keychains ] && [ "$#" -eq 3 ]; then
+  for k in $FAKE_CHAVEIROS_ANTIGOS; do printf '    "%s"\\n' "$k"; done
+fi
+if [ "$1" = import ] && [ -n "${FAKE_IMPORT_FALHA:-}" ]; then exit 1; fi
+exit 0
+"""
+FAKE_CODESIGN = """#!/usr/bin/env bash
+echo "codesign $*" >> "$FAKE_LOG"
+case " $* " in
+  *" --sign "*) [ -z "${FAKE_CODESIGN_FALHA:-}" ] || exit 1 ;;
+  *" --verify "*) [ -z "${FAKE_VERIFY_FALHA:-}" ] || exit 1 ;;
+  *" -d "*) printf 'Executable=/x\\ndesignated => identifier "br.com.assist.tecnico" and certificate leaf = H"%s"\\n' "$FAKE_LEAF" >&2 ;;
+esac
+exit 0
+"""
+FAKE_OPENSSL = """#!/usr/bin/env bash
+echo "openssl $*" >> "$FAKE_LOG"
+echo 00112233445566778899aabbccddeeff00112233aabbccdd
+"""
+
+
 @unittest.skipUnless(shutil.which("bash"), "precisa de bash")
 class AssinaturaMacTest(unittest.TestCase):
-    """Nao precisa do codigo do RustDesk: confere o script e o workflow da assinatura."""
+    """Nao precisa do codigo do RustDesk. Roda o script com security, codesign e openssl falsos."""
 
-    SCRIPT_SH = os.path.join(AQUI, "assina_mac.sh")
+    SCRIPT_SH = os.environ.get("ASSINA_MAC_SH") or os.path.join(AQUI, "assina_mac.sh")
 
-    def ler_receita(self):
-        with open(os.path.join(AQUI, "..", "workflows", "generator-macos.yml"), encoding="utf-8") as f:
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.bin = os.path.join(self.tmp, "bin")
+        self.runner = os.path.join(self.tmp, "runner")
+        self.log = os.path.join(self.tmp, "log.txt")
+        os.makedirs(self.bin)
+        os.makedirs(os.path.join(self.runner, "assist"))
+        for nome, corpo in (("security", FAKE_SECURITY), ("codesign", FAKE_CODESIGN), ("openssl", FAKE_OPENSSL)):
+            caminho = os.path.join(self.bin, nome)
+            with open(caminho, "w", encoding="utf-8") as f:
+                f.write(corpo)
+            os.chmod(caminho, 0o755)
+        # o passo copia .github/assist para $RUNNER_TEMP/assist: o script roda de la
+        shutil.copy(self.SCRIPT_SH, os.path.join(self.runner, "assist", "assina_mac.sh"))
+        self.app = os.path.join(self.tmp, "Teste.app")
+        os.mkdir(self.app)
+        open(self.log, "w").close()
+
+    def sha1(self, texto=SHA1_ASSIST + "\n"):
+        with open(os.path.join(self.runner, "assist", "mac-certificado.sha1"), "w", encoding="utf-8") as f:
+            f.write(texto)
+
+    def rodar(self, leaf=SHA1_ASSIST, segredos=True, extra=None):
+        env = {
+            "PATH": self.bin + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": self.tmp,
+            "RUNNER_TEMP": self.runner,
+            "FAKE_LOG": self.log,
+            "FAKE_LEAF": leaf,
+            "FAKE_CHAVEIROS_ANTIGOS": " ".join(CHAVEIRO_ANTIGO),
+        }
+        if segredos:
+            env["ASSIST_MAC_P12_BASE64"] = base64.b64encode(b"p12-falso").decode()
+            env["ASSIST_MAC_P12_SENHA"] = SENHA_P12
+        env.update(extra or {})
+        r = subprocess.run(["bash", os.path.join(self.runner, "assist", "assina_mac.sh"), self.app],
+                           env=env, capture_output=True, text=True)
+        return r, (r.stdout + r.stderr)
+
+    def log_lista(self):
+        with open(self.log, encoding="utf-8") as f:
             return f.read()
 
-    def test_passo_chama_o_script_e_nao_ha_ad_hoc(self):
-        receita = self.ler_receita()
-        passo = receita.split("- name: Ad-hoc Sign macOS app bundle (Fallback)")[1].split("- name: ")[0]
-        self.assertIn('bash "${{ github.workspace }}/.github/assist/assina_mac.sh" "$TARGET_APP"', passo)
-        self.assertIn("ASSIST_MAC_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}", passo)
-        self.assertIn("ASSIST_MAC_P12_SENHA: ${{ secrets.MACOS_P12_PASSWORD }}", passo)
+    def sobrou_p12(self):
+        return [n for n in os.listdir(self.runner) if n.startswith("assist-marca-")]
+
+    def test_certificado_certo_assina(self):
+        self.sha1()
+        r, saida = self.rodar()
+        self.assertEqual(r.returncode, 0, saida)
+        self.assertIn("assinado com o certificado da ASSIST", saida)
+        self.assertIn("codesign --force --deep --preserve-metadata=entitlements --sign %s --keychain" % SHA1_ASSIST,
+                      self.log_lista())
+
+    def test_sha1_maiusculo_no_arquivo_tambem_passa(self):
+        self.sha1(SHA1_ASSIST.upper() + "\n")
+        r, saida = self.rodar()
+        self.assertEqual(r.returncode, 0, saida)
+
+    def test_certificado_diferente_falha(self):
+        self.sha1()
+        r, saida = self.rodar(leaf="0" * 40)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("::error::assina_mac.sh: o app nao saiu com o certificado da ASSIST", saida)
+
+    def test_sem_arquivo_sha1_falha_antes_de_tudo(self):
+        r, saida = self.rodar()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("::error::assina_mac.sh: falta", saida)
+        self.assertIn("mac-certificado.sha1", saida)
+        self.assertNotIn("create-keychain", self.log_lista())
+
+    def test_sem_segredo_falha(self):
+        self.sha1()
+        r, saida = self.rodar(segredos=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("::error::assina_mac.sh: faltam os segredos ASSIST_MAC_P12_BASE64 e ASSIST_MAC_P12_SENHA", saida)
+        self.assertNotIn("create-keychain", self.log_lista())
+
+    def test_codesign_com_erro_falha_e_limpa(self):
+        self.sha1()
+        r, saida = self.rodar(extra={"FAKE_CODESIGN_FALHA": "1"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("::error::assina_mac.sh: codesign nao assinou", saida)
+        self.assertEqual(self.sobrou_p12(), [])
+        self.assertIn("security list-keychains -d user -s " + " ".join(CHAVEIRO_ANTIGO), self.log_lista())
+
+    def test_verify_com_erro_falha(self):
+        self.sha1()
+        r, saida = self.rodar(extra={"FAKE_VERIFY_FALHA": "1"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("::error::assina_mac.sh: a assinatura nao passou", saida)
+
+    def test_import_com_erro_falha_sem_mexer_na_lista(self):
+        self.sha1()
+        r, saida = self.rodar(extra={"FAKE_IMPORT_FALHA": "1"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("::error::assina_mac.sh: nao importou o certificado", saida)
+        self.assertEqual(self.sobrou_p12(), [])
+        self.assertNotIn("list-keychains -d user -s", self.log_lista())
+
+    def test_sucesso_limpa_p12_e_restaura_a_lista(self):
+        self.sha1()
+        r, saida = self.rodar()
+        self.assertEqual(r.returncode, 0, saida)
+        self.assertEqual(self.sobrou_p12(), [])
+        linhas = [l for l in self.log_lista().splitlines() if l.startswith("security list-keychains -d user -s")]
+        self.assertIn("assist-marca-", linhas[0])  # o chaveiro temporario entra na busca primeiro
+        self.assertIn("keychain-db", linhas[0])
+        self.assertEqual(linhas[-1], "security list-keychains -d user -s " + " ".join(CHAVEIRO_ANTIGO))
+        self.assertIn("security delete-keychain", self.log_lista())
+
+    def test_senha_nao_aparece_na_saida(self):
+        self.sha1()
+        for extra in ({}, {"FAKE_CODESIGN_FALHA": "1"}, {"FAKE_IMPORT_FALHA": "1"}):
+            r, saida = self.rodar(extra=extra)
+            self.assertNotIn(SENHA_P12, saida)
+            self.assertNotIn(SENHA_P12, r.stdout + r.stderr)
+
+    def test_passo_do_workflow_chama_o_script_do_jeito_certo(self):
+        with open(os.path.join(AQUI, "..", "workflows", "generator-macos.yml"), encoding="utf-8") as f:
+            receita = f.read()
+        # a copia da pasta .github/assist para $RUNNER_TEMP/assist vem antes do checkout, que troca a area de trabalho
+        antes = receita.split("- name: Checkout source code")[0]
+        self.assertIn('run: cp -r .github/assist "$RUNNER_TEMP/assist"', antes)
+        passo = receita.split("- name: Assinar com o certificado da ASSIST")[1].split("- name: ")[0]
+        self.assertIn('bash "$RUNNER_TEMP/assist/assina_mac.sh" "$TARGET_APP"', passo)
+        self.assertIn("ASSIST_MAC_P12_BASE64: ${{ secrets.ASSIST_MAC_P12_BASE64 }}", passo)
+        self.assertIn("ASSIST_MAC_P12_SENHA: ${{ secrets.ASSIST_MAC_P12_SENHA }}", passo)
+        self.assertNotIn("MACOS_P12_PASSWORD", passo)
+        self.assertNotIn("Ad-hoc", passo)
         self.assertNotIn("--sign -", receita)
 
     def test_script_tem_sintaxe_valida(self):
@@ -751,37 +907,6 @@ class AssinaturaMacTest(unittest.TestCase):
     def test_script_passa_no_shellcheck(self):
         r = subprocess.run(["shellcheck", self.SCRIPT_SH], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def copiar_script(self, tmp):
-        # copia sozinho: sem o mac-certificado.sha1 ao lado, nada chega ao chaveiro
-        shutil.copy(self.SCRIPT_SH, os.path.join(tmp, "assina_mac.sh"))
-        app = os.path.join(tmp, "Teste.app")
-        os.mkdir(app)
-        return os.path.join(tmp, "assina_mac.sh"), app
-
-    def rodar_script(self, tmp, env_extra, sem_segredos=False):
-        ambiente = {k: v for k, v in os.environ.items() if not k.startswith("ASSIST_MAC")}
-        ambiente["RUNNER_TEMP"] = tmp
-        if not sem_segredos:
-            ambiente.update(env_extra)
-        script, app = self.copiar_script(tmp)
-        return subprocess.run(["bash", script, app], env=ambiente, capture_output=True, text=True)
-
-    def test_sem_segredo_falha_com_erro(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            r = self.rodar_script(tmp, {}, sem_segredos=True)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("::error::assina_mac.sh: faltam os segredos", r.stdout + r.stderr)
-
-    def test_sem_sha1_do_certificado_falha_antes_do_chaveiro(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            r = self.rodar_script(tmp, {"ASSIST_MAC_P12_BASE64": "AAAA", "ASSIST_MAC_P12_SENHA": "x"})
-            self.assertEqual(r.returncode, 1)
-            self.assertIn("::error::assina_mac.sh: falta", r.stdout + r.stderr)
-            self.assertIn("mac-certificado.sha1", r.stdout + r.stderr)
-            # nada foi criado no runner temporario: o erro sai antes do p12 e do chaveiro
-            self.assertEqual(os.listdir(tmp), ["assina_mac.sh", "Teste.app"])
-
 
 if __name__ == "__main__":
     unittest.main()

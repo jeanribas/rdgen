@@ -735,7 +735,7 @@ TOOLBAR_DART = [
         "        if (value == null) return;\n"
         "        // ASSIST: no Mac a escolha fica salva para este computador remoto; sem ela, vale o modo traduzido\n"
         "        if (isMacOS) {\n"
-        "          bind.sessionPeerOption(\n"
+        "          await bind.sessionPeerOption(\n"
         "              sessionId: ffi.sessionId, name: 'assist-modo-escolhido', value: value);\n"
         "        }\n"
         "        await bind.sessionSetKeyboardMode(\n",
@@ -774,19 +774,9 @@ REMOTE_DART = [
 ]
 
 _STATICS_MAC = """\
-// ASSIST: captura do macOS: ja iniciada; e recusada pelo sistema nesta execucao (sem a permissao de controle)
-#[cfg(target_os = "macos")]
-static CAPTURA_ATIVA: AtomicBool = AtomicBool::new(false);
+// ASSIST: captura do macOS recusada pelo sistema nesta execucao (sem a permissao de controle)
 #[cfg(target_os = "macos")]
 static CAPTURA_RECUSADA: AtomicBool = AtomicBool::new(false);
-"""
-
-_GUARDA_CAPTURA = """\
-    // ASSIST: uma captura so; e nao volta a tentar depois que o macOS recusou
-    #[cfg(target_os = "macos")]
-    if CAPTURA_RECUSADA.load(Ordering::SeqCst) || CAPTURA_ATIVA.swap(true, Ordering::SeqCst) {
-        return;
-    }
 """
 
 _PODE_CAPTURAR = """\
@@ -865,10 +855,6 @@ KEYBOARD_RS = [
         "static IS_RDEV_ENABLED: AtomicBool = AtomicBool::new(false);\n" + _STATICS_MAC,
     ),
     t(
-        '    #[cfg(any(target_os = "windows", target_os = "macos"))]\n    std::thread::spawn(move || {\n',
-        _GUARDA_CAPTURA + '    #[cfg(any(target_os = "windows", target_os = "macos"))]\n    std::thread::spawn(move || {\n',
-    ),
-    t(
         "        if let Err(error) = rdev::grab(func) {\n"
         '            log::error!("rdev Error: {:?}", error)\n'
         "        }\n"
@@ -882,8 +868,6 @@ KEYBOARD_RS = [
         "                IS_RDEV_ENABLED.store(false, Ordering::SeqCst);\n"
         "            }\n"
         "        }\n"
-        '        #[cfg(target_os = "macos")]\n'
-        "        CAPTURA_ATIVA.store(false, Ordering::SeqCst);\n"
         "    });\n",
     ),
     t("    pub fn init_input_source() {\n", _PODE_CAPTURAR + "    pub fn init_input_source() {\n"),

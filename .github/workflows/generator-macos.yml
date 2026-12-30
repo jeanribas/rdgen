@@ -724,13 +724,13 @@ jobs:
             # Clean up
             rm certificate.p12 
 
-      - name: Ad-hoc Sign macOS app bundle (Fallback)
+      - name: Assinar com o certificado da ASSIST
         if: env.MACOS_P12_BASE64 == '' || env.MACOS_P12_BASE64 == null
         shell: bash
-        # ASSIST: segredos entram por variavel de ambiente, nunca no comando; o script falha se faltarem
+        # ASSIST: segredos proprios entram por variavel de ambiente, nunca no comando; o script falha se faltarem
         env:
-          ASSIST_MAC_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
-          ASSIST_MAC_P12_SENHA: ${{ secrets.MACOS_P12_PASSWORD }}
+          ASSIST_MAC_P12_BASE64: ${{ secrets.ASSIST_MAC_P12_BASE64 }}
+          ASSIST_MAC_P12_SENHA: ${{ secrets.ASSIST_MAC_P12_SENHA }}
         run: |
             cd flutter/build/macos/Build/Products/Release
             
@@ -746,10 +746,10 @@ jobs:
               echo "Limpiando atributos extendidos..."
               xattr -cr "$TARGET_APP" || true
               
-              echo "Re-firmando $TARGET_APP de forma Ad-Hoc y recursiva..."
+              echo "Asignando $TARGET_APP con el certificado de la ASSIST..."
               # ASSIST: certificado da marca, nao ad-hoc (a permissao do macOS depende da assinatura)
-              bash "${{ github.workspace }}/.github/assist/assina_mac.sh" "$TARGET_APP"
-              echo "Firma Ad-Hoc completada con exito."
+              bash "$RUNNER_TEMP/assist/assina_mac.sh" "$TARGET_APP"
+              echo "Firma con el certificado de la ASSIST completada con exito."
             else
               echo "Error: No se encontro la app bundle en $TARGET_APP para firmar."
               exit 1
