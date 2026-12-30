@@ -680,6 +680,270 @@ LINUX_RS = [
     ),
 ]
 
+# ASSIST (Mac, so o app que controla): a fonte 1 captura o teclado pelo tap de Acessibilidade, que o macOS so libera com
+# essa permissao. Sem ela o app caia na fonte 2 (modo mapa), que ficava gravada para sempre.
+_CONTROLE_PT = (
+    "Para o controle funcionar, libere o RustDesk na lista que vai abrir: clique em + e escolha o app. "
+    "Se ele já estiver lá, remova com − e adicione de novo."
+)
+_CONTROLE_EN = (
+    "For remote control to work, allow RustDesk in the list that opens: click + and choose the app. "
+    "If it is already there, remove it with − and add it again."
+)
+_CONTROLE_ES = (
+    "Para que el control funcione, permita RustDesk en la lista que se abrirá: haga clic en + y elija la app. "
+    "Si ya está ahí, quítela con − y añádala de nuevo."
+)
+_AVISO_MAC = (
+    "Falta uma permissão do Mac. O teclado funciona, mas símbolos e acentos podem sair trocados. "
+    "Libere na tela inicial do ASSIST-Tecnico."
+)
+
+
+def _aviso_dart(recuo):
+    """Chamada do aviso de permissao do Mac (mesmo texto nas duas telas)."""
+    return (
+        recuo + "showToast(\n"
+        + recuo + "    '" + _AVISO_MAC + "',\n"
+        + recuo + "    timeout: const Duration(seconds: 8));\n"
+    )
+
+
+# Cartao de Permissoes: o app que so controla tambem mostra a permissao de controle, que o tap de teclado exige.
+HOME_CARTAO = [
+    t(
+        "      } else if (!isOutgoingOnly && !bind.mainIsProcessTrusted(prompt: false)) {\n"
+        '        return buildInstallCard("Permissions", "config_acc", "Configure",\n'
+        "            () async {\n"
+        "          bind.mainIsProcessTrusted(prompt: true);\n",
+        "      } else if (!bind.mainIsProcessTrusted(prompt: false)) {\n"
+        "        // ASSIST: o app que so controla tambem precisa desta permissao; sem ela o teclado nao passa\n"
+        '        return buildInstallCard("Permissions", "config_acc", "Configure",\n'
+        "            () async {\n"
+        "          bind.mainIsProcessTrusted(prompt: true);\n"
+        "          // ASSIST: abre a lista direto, como o cartao da Gravacao de Tela (o macOS pede so uma vez)\n"
+        "          launchUrl(Uri.parse(\n"
+        "              'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'));\n",
+    ),
+]
+
+# Barra da sessao: o modo que a pessoa escolhe fica salvo para o computador remoto; a fonte 1 sem permissao avisa.
+TOOLBAR_DART = [
+    t(
+        "        if (value == null) return;\n"
+        "        await bind.sessionSetKeyboardMode(\n",
+        "        if (value == null) return;\n"
+        "        // ASSIST: no Mac a escolha fica salva para este computador remoto; sem ela, vale o modo traduzido\n"
+        "        if (isMacOS) {\n"
+        "          bind.sessionPeerOption(\n"
+        "              sessionId: ffi.sessionId, name: 'assist-modo-escolhido', value: value);\n"
+        "        }\n"
+        "        await bind.sessionSetKeyboardMode(\n",
+    ),
+    t(
+        "                  await stateGlobal.setInputSource(ffi.sessionId, v);\n",
+        "                  await stateGlobal.setInputSource(ffi.sessionId, v);\n"
+        "                  // ASSIST: a fonte 1 sem a permissao de controle nao captura o teclado; avisa na hora\n"
+        "                  if (isMacOS && v == 'Input source 1' &&\n"
+        "                      !bind.mainIsProcessTrusted(prompt: false)) {\n"
+        + _aviso_dart("                    ")
+        + "                  }\n",
+    ),
+]
+
+# Janela remota: aviso uma vez ao abrir; e a permissao dada com a janela aberta vale sem reabrir.
+REMOTE_DART = [
+    t(
+        "    if (isMacOS) stateGlobal.getInputSource(force: true);\n",
+        "    if (isMacOS) {\n"
+        "      // ASSIST: a permissao dada com a janela aberta vale sem reabrir: reavalia a fonte antes de ler\n"
+        "      bind.mainInitInputSource();\n"
+        "      stateGlobal.getInputSource(force: true);\n"
+        "    }\n",
+    ),
+    t(
+        "      showKBLayoutTypeChooserIfNeeded(\n"
+        "          _ffi.ffiModel.pi.platform, _ffi.dialogManager);\n",
+        "      showKBLayoutTypeChooserIfNeeded(\n"
+        "          _ffi.ffiModel.pi.platform, _ffi.dialogManager);\n"
+        "      // ASSIST: sem a permissao de controle o teclado sai com simbolos trocados; avisa uma vez, 8 s\n"
+        "      if (isMacOS && !bind.mainIsProcessTrusted(prompt: false)) {\n"
+        + _aviso_dart("        ")
+        + "      }\n",
+    ),
+]
+
+_STATICS_MAC = """\
+// ASSIST: captura do macOS: ja iniciada; e recusada pelo sistema nesta execucao (sem a permissao de controle)
+#[cfg(target_os = "macos")]
+static CAPTURA_ATIVA: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "macos")]
+static CAPTURA_RECUSADA: AtomicBool = AtomicBool::new(false);
+"""
+
+_GUARDA_CAPTURA = """\
+    // ASSIST: uma captura so; e nao volta a tentar depois que o macOS recusou
+    #[cfg(target_os = "macos")]
+    if CAPTURA_RECUSADA.load(Ordering::SeqCst) || CAPTURA_ATIVA.swap(true, Ordering::SeqCst) {
+        return;
+    }
+"""
+
+_PODE_CAPTURAR = """\
+    // ASSIST: o macOS so libera o teclado com a permissao de controle (Acessibilidade) e a de monitoramento
+    #[cfg(target_os = "macos")]
+    pub fn pode_capturar() -> bool {
+        crate::platform::macos::is_process_trusted(false)
+            && crate::platform::macos::is_can_input_monitoring(false)
+            && !super::CAPTURA_RECUSADA.load(super::Ordering::SeqCst)
+    }
+
+    // ASSIST: a captura nativa (fonte 1) esta ligada agora; sem ela o teclado vai pelo modo mapa
+    #[cfg(target_os = "macos")]
+    pub fn captura_nativa() -> bool {
+        super::IS_RDEV_ENABLED.load(super::Ordering::SeqCst)
+    }
+
+"""
+
+_INIT_MAC_VELHO = (
+    "        #[cfg(target_os = \"macos\")]\n"
+    "        if !crate::platform::macos::is_can_input_monitoring(false) {\n"
+    "            log::error!(\"init_input_source, is_can_input_monitoring() false\");\n"
+    "            set_local_option(\n"
+    "                CONFIG_OPTION_INPUT_SOURCE.to_string(),\n"
+    "                CONFIG_INPUT_SOURCE_2.to_string(),\n"
+    "            );\n"
+    "            return;\n"
+    "        }\n"
+)
+_INIT_MAC_NOVO = (
+    "        // ASSIST: sem as duas permissoes nao grava fonte nenhuma; gravar a 2 deixava a pessoa nela para sempre\n"
+    "        #[cfg(target_os = \"macos\")]\n"
+    "        if !pode_capturar() {\n"
+    "            log::error!(\"init_input_source, sem permissao de controle ou de monitoramento de entrada\");\n"
+    "            super::IS_RDEV_ENABLED.store(false, super::Ordering::SeqCst);\n"
+    "            return;\n"
+    "        }\n"
+)
+
+_CHANGE_MAC_VELHO = (
+    "            if !crate::platform::macos::is_can_input_monitoring(false) {\n"
+    "                log::error!(\"change_input_source, is_can_input_monitoring() false\");\n"
+    "                return;\n"
+    "            }\n"
+)
+_CHANGE_MAC_NOVO = (
+    "            if !pode_capturar() {\n"
+    "                log::error!(\"change_input_source, sem permissao de controle ou de monitoramento de entrada\");\n"
+    "                return;\n"
+    "            }\n"
+)
+
+_GET_FONTE_MAC = """\
+        // ASSIST: sem a permissao a fonte e a 2 (modo mapa), sem gravar nada
+        #[cfg(target_os = "macos")]
+        if !pode_capturar() {
+            return CONFIG_INPUT_SOURCE_2.to_string();
+        }
+        // ASSIST: a gravada so vale se a pessoa a escolheu; versoes antigas gravavam a 2 sozinhas
+        #[cfg(target_os = "macos")]
+        if get_local_option("assist-fonte-escolhida".to_string()) != "Y" {
+            return CONFIG_INPUT_SOURCE_DEFAULT.to_string();
+        }
+"""
+
+_FIM_CHANGE_MAC = """\
+        // ASSIST: marca que a pessoa escolheu; sem isto a fonte gravada e ignorada (ver get_cur_session_input_source)
+        #[cfg(target_os = "macos")]
+        set_local_option("assist-fonte-escolhida".to_string(), "Y".to_string());
+"""
+
+KEYBOARD_RS = [
+    t(
+        "static IS_RDEV_ENABLED: AtomicBool = AtomicBool::new(false);\n",
+        "static IS_RDEV_ENABLED: AtomicBool = AtomicBool::new(false);\n" + _STATICS_MAC,
+    ),
+    t(
+        '    #[cfg(any(target_os = "windows", target_os = "macos"))]\n    std::thread::spawn(move || {\n',
+        _GUARDA_CAPTURA + '    #[cfg(any(target_os = "windows", target_os = "macos"))]\n    std::thread::spawn(move || {\n',
+    ),
+    t(
+        "        if let Err(error) = rdev::grab(func) {\n"
+        '            log::error!("rdev Error: {:?}", error)\n'
+        "        }\n"
+        "    });\n",
+        "        if let Err(error) = rdev::grab(func) {\n"
+        '            log::error!("rdev Error: {:?}", error);\n'
+        "            // ASSIST: sem a permissao de controle o macOS recusa o teclado; nao tenta de novo nesta execucao\n"
+        '            #[cfg(target_os = "macos")]\n'
+        "            {\n"
+        "                CAPTURA_RECUSADA.store(true, Ordering::SeqCst);\n"
+        "                IS_RDEV_ENABLED.store(false, Ordering::SeqCst);\n"
+        "            }\n"
+        "        }\n"
+        '        #[cfg(target_os = "macos")]\n'
+        "        CAPTURA_ATIVA.store(false, Ordering::SeqCst);\n"
+        "    });\n",
+    ),
+    t("    pub fn init_input_source() {\n", _PODE_CAPTURAR + "    pub fn init_input_source() {\n"),
+    t(_INIT_MAC_VELHO, _INIT_MAC_NOVO),
+    t(_CHANGE_MAC_VELHO, _CHANGE_MAC_NOVO),
+    t(
+        "        set_local_option(CONFIG_OPTION_INPUT_SOURCE.to_string(), input_source);\n",
+        "        set_local_option(CONFIG_OPTION_INPUT_SOURCE.to_string(), input_source);\n" + _FIM_CHANGE_MAC,
+    ),
+    t(
+        "        let input_source = get_local_option(CONFIG_OPTION_INPUT_SOURCE.to_string());\n",
+        _GET_FONTE_MAC + "        let input_source = get_local_option(CONFIG_OPTION_INPUT_SOURCE.to_string());\n",
+    ),
+]
+
+# Modo do teclado: no Mac sem a captura nativa, o modo mapa; com ela, o modo escolhido na barra (ou o traduzido).
+MODO_RS = [
+    t(
+        "        // Saved keyboard mode still exists in this version.\n",
+        "        // ASSIST: no Mac so com Windows na outra ponta: sem a captura nativa, o modo mapa; com ela, o escolhido na\n"
+        "        // barra ou o traduzido, que acerta pontuacao e acentos. Chamada a cada tecla: nada de chamada ao sistema.\n"
+        '        #[cfg(all(target_os = "macos", feature = "flutter"))]\n'
+        '        if platform == "Windows" {\n'
+        "            let assist_modo = if !crate::keyboard::input_source::captura_nativa() {\n"
+        "                KeyboardMode::Map\n"
+        "            } else {\n"
+        '                KeyboardMode::from_str(&self.get_option("assist-modo-escolhido".to_string()))\n'
+        "                    .unwrap_or(KeyboardMode::Translate)\n"
+        "            };\n"
+        "            if is_keyboard_mode_supported(&assist_modo, peer_version, &platform) {\n"
+        "                return assist_modo.to_string();\n"
+        "            }\n"
+        "        }\n"
+        "        // Saved keyboard mode still exists in this version.\n",
+    ),
+]
+
+# Conta: a resposta do login traz o codigo da autorizacao; o log so diz se deu certo.
+CONTA_RS = [
+    t(
+        '        log::info!("Request oidc auth result: {:?}", &auth_request_res);\n',
+        "        // ASSIST: a resposta traz o codigo da autorizacao; no log so fica se deu certo ou nao\n"
+        '        log::info!("Request oidc auth result: {}", if auth_request_res.is_ok() { "ok" } else { "falhou" });\n',
+    ),
+]
+
+# Textos do cartao de controle (Mac). O app troca o nome RustDesk pelo nome dele ao mostrar.
+TECLADO_MAC = {
+    "src/keyboard.rs": KEYBOARD_RS,
+    "src/ui_session_interface.rs": MODO_RS,
+    "src/hbbs_http/account.rs": CONTA_RS,
+    _LIB + "desktop/pages/desktop_home_page.dart": HOME_CARTAO,
+    _LIB + "desktop/widgets/remote_toolbar.dart": TOOLBAR_DART,
+    _LIB + "desktop/pages/remote_page.dart": REMOTE_DART,
+    "src/lang/pt_BR.rs": [lang("config_acc", _CONTROLE_PT)],
+    "src/lang/en.rs": [lang("config_acc", _CONTROLE_EN)],
+    "src/lang/es.rs": [lang("config_acc", _CONTROLE_ES)],
+}
+
+
 def plano():
     arquivos = {
         "src/common.rs": COMMON_RS,
@@ -695,7 +959,7 @@ def plano():
     arquivos.update(CORES)
     arquivos[_LIB + "common.dart"] = arquivos[_LIB + "common.dart"] + SENHA_AO_FECHAR
     # idiomas e telas que ja tinham trocas: as duas listas valem, na ordem
-    for rel, trocas in list(AVISOS.items()) + list(ROTULOS.items()) + list(TELAS.items()) + list(SERVICO.items()) + list(RESUMO.items()) + list(LISTA.items()):
+    for rel, trocas in list(AVISOS.items()) + list(ROTULOS.items()) + list(TELAS.items()) + list(SERVICO.items()) + list(RESUMO.items()) + list(LISTA.items()) + list(TECLADO_MAC.items()):
         arquivos[rel] = arquivos.get(rel, []) + trocas
     tela = _LIB + "desktop/pages/desktop_home_page.dart"
     arquivos[tela] = arquivos[tela] + SENHA_NO_BOTAO_SAIR

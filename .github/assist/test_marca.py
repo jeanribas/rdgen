@@ -616,6 +616,172 @@ class MarcaTest(unittest.TestCase):
         self.aplicado()
         self.conferir_textos()
 
+    def test_cartao_de_controle_para_quem_so_controla(self):
+        self.aplicado()
+        texto = self.remendado("flutter/lib/desktop/pages/desktop_home_page.dart")
+        self.assertIn("} else if (!bind.mainIsProcessTrusted(prompt: false)) {\n        // ASSIST: o app que so controla", texto)
+        self.assertNotIn("!isOutgoingOnly && !bind.mainIsProcessTrusted", texto)
+        # a Gravacao de Tela continua so para quem recebe acesso
+        self.assertIn("if (!(isOutgoingOnly || bind.mainIsCanScreenRecording(prompt: false))) {", texto)
+        bloco = texto.split('return buildInstallCard("Permissions", "config_acc", "Configure",')[1]
+        bloco = bloco.split("watchIsProcessTrust = true;")[0]
+        self.assertIn("bind.mainIsProcessTrusted(prompt: true);", bloco)
+        self.assertIn("launchUrl(Uri.parse(", bloco)
+        self.assertIn("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'", bloco)
+        self.assertIn("Privacy_ScreenCapture", texto)
+
+    def test_init_nao_grava_a_fonte_no_mac(self):
+        self.aplicado()
+        texto = self.remendado("src/keyboard.rs")
+        corpo = texto.split("    pub fn init_input_source() {\n")[1].split("    pub fn change_input_source")[0]
+        # nenhum caminho do init grava a opcao: gravar a fonte 2 deixava a pessoa nela para sempre
+        self.assertNotIn("set_local_option", corpo)
+        self.assertIn("if !pode_capturar() {", corpo)
+        self.assertIn("IS_RDEV_ENABLED.store(false", corpo)
+
+    def test_fonte_gravada_sem_escolha_e_ignorada(self):
+        self.aplicado()
+        texto = self.remendado("src/keyboard.rs")
+        corpo = texto.split("    pub fn get_cur_session_input_source() -> String {\n")[1].split("    #[inline]")[0]
+        self.assertIn('if get_local_option("assist-fonte-escolhida".to_string()) != "Y" {', corpo)
+        self.assertIn("return CONFIG_INPUT_SOURCE_DEFAULT.to_string();", corpo)
+        # sem permissao: fonte 2; com permissao: a gravada so vale com a escolha da pessoa
+        self.assertLess(corpo.index("if !pode_capturar()"), corpo.index("assist-fonte-escolhida"))
+        self.assertLess(corpo.index("assist-fonte-escolhida"), corpo.index("input_source.is_empty()"))
+
+    def test_escolha_da_pessoa_marca_a_fonte(self):
+        self.aplicado()
+        texto = self.remendado("src/keyboard.rs")
+        corpo = texto.split("    pub fn change_input_source(session_id: SessionID, input_source: String) {\n")[1]
+        corpo = corpo.split("    #[inline]")[0]
+        self.assertIn("if !pode_capturar() {", corpo)
+        self.assertNotIn("is_can_input_monitoring(false)", corpo)
+        gravou = corpo.index("set_local_option(CONFIG_OPTION_INPUT_SOURCE.to_string(), input_source);")
+        marcou = corpo.index('set_local_option("assist-fonte-escolhida".to_string(), "Y".to_string());')
+        self.assertLess(gravou, marcou)
+
+    def test_falha_da_captura_desliga_a_fonte_1(self):
+        self.aplicado()
+        texto = self.remendado("src/keyboard.rs")
+        guarda = texto.split("\nfn start_grab_loop() {\n")[1]
+        self.assertLess(guarda.index("CAPTURA_RECUSADA.load"), guarda.index("std::thread::spawn(move || {"))
+        self.assertIn("CAPTURA_ATIVA.swap(true", guarda)
+        bloco = texto.split("        if let Err(error) = rdev::grab(func) {\n")[1].split("    });\n")[0]
+        self.assertIn('log::error!("rdev Error: {:?}", error);', bloco)
+        self.assertLess(bloco.index("CAPTURA_RECUSADA.store(true"), bloco.index("IS_RDEV_ENABLED.store(false"))
+        self.assertIn("CAPTURA_ATIVA.store(false", bloco)
+
+    def test_modo_traduzido_so_mac_com_windows(self):
+        self.aplicado()
+        texto = self.remendado("src/ui_session_interface.rs")
+        corpo = texto.split("    pub fn get_keyboard_mode(&self) -> String {\n")[1]
+        corpo = corpo.split("        self.fallback_keyboard_mode()\n")[0]
+        bloco = corpo.split('#[cfg(all(target_os = "macos", feature = "flutter"))]')[1]
+        bloco = bloco.split("        // Saved keyboard mode still exists")[0]
+        self.assertIn('if platform == "Windows" {', bloco)
+        self.assertIn("if !crate::keyboard::input_source::captura_nativa() {", bloco)
+        self.assertIn("KeyboardMode::Map", bloco)
+        self.assertIn('self.get_option("assist-modo-escolhido".to_string())', bloco)
+        self.assertIn(".unwrap_or(KeyboardMode::Translate)", bloco)
+        self.assertIn("if is_keyboard_mode_supported(&assist_modo, peer_version, &platform) {", bloco)
+        # chamada a cada tecla: nada de chamada ao sistema dentro do bloco
+        for proibido in ("crate::platform", "is_can_input_monitoring", "is_process_trusted"):
+            self.assertNotIn(proibido, bloco)
+
+    def test_log_da_conta_nao_imprime_a_resposta(self):
+        self.aplicado()
+        texto = self.remendado("src/hbbs_http/account.rs")
+        self.assertNotIn('"Request oidc auth result: {:?}"', texto)
+        self.assertEqual(texto.count("Request oidc auth result"), 1)
+        self.assertIn('log::info!("Request oidc auth result: {}", if auth_request_res.is_ok() { "ok" } else { "falhou" });',
+                      texto)
+
+    def test_textos_do_cartao_de_controle(self):
+        self.aplicado()
+        frases = {
+            "src/lang/pt_BR.rs": "Para o controle funcionar, libere o RustDesk na lista que vai abrir: clique em + e "
+                                 "escolha o app. Se ele já estiver lá, remova com − e adicione de novo.",
+            "src/lang/en.rs": "For remote control to work, allow RustDesk in the list that opens: click + and choose "
+                              "the app. If it is already there, remove it with − and add it again.",
+            "src/lang/es.rs": "Para que el control funcione, permita RustDesk en la lista que se abrirá: haga clic en + y "
+                              "elija la app. Si ya está ahí, quítela con − y añádala de nuevo.",
+        }
+        for rel, frase in frases.items():
+            self.assertEqual(self.ler(rel).count('("config_acc", "%s"),' % frase), 1, rel)
+
+    def test_arquivos_fora_da_lista_nao_mudaram(self):
+        self.aplicado()
+        tocados = set(marca.plano())
+        for pasta in ("src", "flutter/lib"):
+            for raiz, _, nomes in os.walk(os.path.join(self.tmp, pasta)):
+                for nome in nomes:
+                    rel = os.path.relpath(os.path.join(raiz, nome), self.tmp).replace(os.sep, "/")
+                    if rel in tocados:
+                        continue
+                    with open(os.path.join(self.tmp, rel), "rb") as f:
+                        depois = f.read()
+                    with open(os.path.join(FONTE, rel), "rb") as f:
+                        antes = f.read()
+                    self.assertEqual(depois, antes, rel)
+
+
+@unittest.skipUnless(shutil.which("bash"), "precisa de bash")
+class AssinaturaMacTest(unittest.TestCase):
+    """Nao precisa do codigo do RustDesk: confere o script e o workflow da assinatura."""
+
+    SCRIPT_SH = os.path.join(AQUI, "assina_mac.sh")
+
+    def ler_receita(self):
+        with open(os.path.join(AQUI, "..", "workflows", "generator-macos.yml"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_passo_chama_o_script_e_nao_ha_ad_hoc(self):
+        receita = self.ler_receita()
+        passo = receita.split("- name: Ad-hoc Sign macOS app bundle (Fallback)")[1].split("- name: ")[0]
+        self.assertIn('bash "${{ github.workspace }}/.github/assist/assina_mac.sh" "$TARGET_APP"', passo)
+        self.assertIn("ASSIST_MAC_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}", passo)
+        self.assertIn("ASSIST_MAC_P12_SENHA: ${{ secrets.MACOS_P12_PASSWORD }}", passo)
+        self.assertNotIn("--sign -", receita)
+
+    def test_script_tem_sintaxe_valida(self):
+        r = subprocess.run(["bash", "-n", self.SCRIPT_SH], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("shellcheck"), "precisa de shellcheck")
+    def test_script_passa_no_shellcheck(self):
+        r = subprocess.run(["shellcheck", self.SCRIPT_SH], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def copiar_script(self, tmp):
+        # copia sozinho: sem o mac-certificado.sha1 ao lado, nada chega ao chaveiro
+        shutil.copy(self.SCRIPT_SH, os.path.join(tmp, "assina_mac.sh"))
+        app = os.path.join(tmp, "Teste.app")
+        os.mkdir(app)
+        return os.path.join(tmp, "assina_mac.sh"), app
+
+    def rodar_script(self, tmp, env_extra, sem_segredos=False):
+        ambiente = {k: v for k, v in os.environ.items() if not k.startswith("ASSIST_MAC")}
+        ambiente["RUNNER_TEMP"] = tmp
+        if not sem_segredos:
+            ambiente.update(env_extra)
+        script, app = self.copiar_script(tmp)
+        return subprocess.run(["bash", script, app], env=ambiente, capture_output=True, text=True)
+
+    def test_sem_segredo_falha_com_erro(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self.rodar_script(tmp, {}, sem_segredos=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("::error::assina_mac.sh: faltam os segredos", r.stdout + r.stderr)
+
+    def test_sem_sha1_do_certificado_falha_antes_do_chaveiro(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self.rodar_script(tmp, {"ASSIST_MAC_P12_BASE64": "AAAA", "ASSIST_MAC_P12_SENHA": "x"})
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("::error::assina_mac.sh: falta", r.stdout + r.stderr)
+            self.assertIn("mac-certificado.sha1", r.stdout + r.stderr)
+            # nada foi criado no runner temporario: o erro sai antes do p12 e do chaveiro
+            self.assertEqual(os.listdir(tmp), ["assina_mac.sh", "Teste.app"])
+
 
 if __name__ == "__main__":
     unittest.main()
