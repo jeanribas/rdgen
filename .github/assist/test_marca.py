@@ -868,7 +868,7 @@ class MarcaTest(unittest.TestCase):
             i = texto.index("  void handleElevate(BuildContext context) {")
             if "bind.cmElevatePortable(" not in texto[i:texto.index("\n  }\n", i)]:
                 erros.append("cmElevatePortable fora de handleElevate")
-        chamadas = [m.start() for m in re.finditer(r"handleElevate\(context\);", texto)]
+        chamadas = [m.start() for m in re.finditer(r"(?<!void )\bhandleElevate\b", texto)]
         if len(chamadas) != 2:
             erros.append("handleElevate(context) chamado %d vezes; so no Aceitar e no Elevate" % len(chamadas))
         # botao Aceitar: handleAccept e, depois, a elevacao condicionada a showElevation
@@ -915,6 +915,19 @@ class MarcaTest(unittest.TestCase):
                                  "                        handleElevate(context);\n")
         self.assertNotEqual(sabotado, texto)
         self.assertNotEqual(self.erros_aceite(sabotado), [])
+
+    def test_elevar_por_seta_ou_sem_clique_reprova(self):
+        """Caso negativo: elevar ao abrir a janela, ou no Cancelar, escrito com seta e sem ponto e virgula."""
+        self.aplicado()
+        texto = self.ler("flutter/lib/desktop/pages/server_page.dart")
+        for velho, novo in (
+                ("    final bool canElevate = bind.cmCanElevate();\n",
+                 "    final bool canElevate = bind.cmCanElevate();\n"
+                 "    WidgetsBinding.instance.addPostFrameCallback((_) => handleElevate(context));\n"),
+                ("onClick: handleDisconnect,", "onClick: () => [handleDisconnect(), handleElevate(context)],")):
+            sabotado = texto.replace(velho, novo, 1)
+            self.assertNotEqual(sabotado, texto)
+            self.assertNotEqual(self.erros_elevacao(sabotado), [], novo)
 
     def test_botao_verde_voltando_reprova(self):
         self.aplicado()
