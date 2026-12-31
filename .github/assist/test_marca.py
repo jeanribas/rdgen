@@ -825,6 +825,134 @@ class MarcaTest(unittest.TestCase):
         t = subprocess.run([exe, "--test-threads=1"], capture_output=True, text=True, timeout=60)
         self.assertEqual(t.returncode, 0, t.stdout[-3000:] + t.stderr[-1000:])
 
+    # --- card T07: janela de aceite e escuta TCP sem instalar (Windows) ---
+
+    def erros_aceite(self, texto):
+        """O que falta ou sobra na janela de aceite sem instalar. Lista vazia = do jeito do card."""
+        erros = []
+        if "Accept and Elevate" in texto:
+            erros.append("botao verde continua")
+        if "                        if (showElevation) handleElevate(context);\n" not in texto:
+            erros.append("Aceitar nao eleva so com showElevation")
+        if "            handleElevate(context);\n            windowManager.minimize();" in texto:
+            erros.append("ha elevacao sem condicao no botao")
+        if "if (showElevation && showAccept)\n          Padding(" not in texto:
+            erros.append("aviso sem a condicao showElevation && showAccept")
+        if "translate('assist-elevate-after-accept-tip')" not in texto:
+            erros.append("aviso nao usa a chave")
+        if "            if (showAccept)\n              Expanded(" not in texto:
+            erros.append("botao Aceitar nao depende mais de showAccept")
+        if "    final showElevation = canElevate &&" not in texto:
+            erros.append("showElevation mudou: instalado/senha/Linux/Mac sairiam do estado de hoje")
+        return erros
+
+    def test_janela_de_aceite_sem_botao_verde(self):
+        self.aplicado()
+        texto = self.ler("flutter/lib/desktop/pages/server_page.dart")
+        self.assertEqual(self.erros_aceite(texto), [])
+        # sem instalar e com elevacao, o aviso so aparece junto do Aceitar: Padding dentro do if
+        self.assertLess(texto.index("if (showElevation && showAccept)"),
+                        texto.index("translate('assist-elevate-after-accept-tip')"))
+
+    def test_aceitar_eleva_so_com_elevacao_sabotagem(self):
+        """Caso negativo: elevar sempre no Aceitar tem de reprovar."""
+        self.aplicado()
+        texto = self.ler("flutter/lib/desktop/pages/server_page.dart")
+        sabotado = texto.replace("                        if (showElevation) handleElevate(context);\n",
+                                 "                        handleElevate(context);\n")
+        self.assertNotEqual(sabotado, texto)
+        self.assertNotEqual(self.erros_aceite(sabotado), [])
+
+    def test_botao_verde_voltando_reprova(self):
+        self.aplicado()
+        texto = self.ler("flutter/lib/desktop/pages/server_page.dart")
+        volta = texto.replace("        // ASSIST: sem o botao verde",
+                              "        // Accept and Elevate\n        // ASSIST: sem o botao verde", 1)
+        self.assertNotEqual(self.erros_aceite(volta), [])
+
+    def test_textos_do_aviso_de_aceite(self):
+        self.aplicado()
+        esperados = {
+            "src/lang/pt_BR.rs": "Depois de aceitar, o Windows pede uma confirmação. Clique em Sim para o técnico poder controlar todo o computador.",
+            "src/lang/en.rs": "After you accept, Windows asks you to confirm. Click Yes so the technician can control the whole computer.",
+            "src/lang/es.rs": "Después de aceptar, Windows pide una confirmación. Haga clic en Sí para que el técnico pueda controlar todo el equipo.",
+        }
+        for rel, texto in esperados.items():
+            self.assertEqual(self.ler(rel).count('("assist-elevate-after-accept-tip", "%s")' % texto), 1, rel)
+
+    def test_textos_do_pedido_de_permissao(self):
+        self.aplicado()
+        pt = self.ler("src/lang/pt_BR.rs")
+        for linha in (
+            '("Prompt", "Aviso"),',
+            '("Request Elevation", "Pedir permissão de administrador"),',
+            '("Wait", "Esperar"),',
+            '("request_elevation_tip", "Ao pedir, a confirmação do Windows aparece na tela dela, e ela precisa clicar em Sim."),',
+            '("elevated_foreground_window_tip", "O programa aberto na outra máquina exige permissão de administrador, então seu mouse e teclado não funcionam agora. Peça para a pessoa minimizar esse programa ou peça a permissão no botão abaixo."),',
+        ):
+            self.assertEqual(pt.count(linha), 1, linha)
+        # so pt_BR: en continua como o RustDesk
+        self.assertIn('("Request Elevation", "Request elevation"),', self.ler("src/lang/en.rs"))
+
+    def test_escuta_tcp_sem_instalar_nos_dois_pontos(self):
+        self.aplicado()
+        rm = self.remendado("src/rendezvous_mediator.rs")
+        self.assertIn("        if is_ipv4(&self.addr) && !relay && !sem_escuta_tcp() {", rm)
+        self.assertIn("            || (sem_escuta_tcp() && ph.udp_port <= 0);", rm)
+        # a chamada crua de is_disable_tcp_listen so sobra dentro da funcao nova
+        self.assertEqual(rm.count("config::is_disable_tcp_listen()"), 1)
+
+    def test_escuta_tcp_esquecer_um_ponto_reprova(self):
+        self.aplicado()
+        rm = self.remendado("src/rendezvous_mediator.rs")
+        esquecido = rm.replace("            || (sem_escuta_tcp() && ph.udp_port <= 0);",
+                               "            || (config::is_disable_tcp_listen() && ph.udp_port <= 0);")
+        self.assertNotEqual(esquecido, rm)
+        self.assertNotEqual(esquecido.count("config::is_disable_tcp_listen()"), 1)
+
+    def rodar_sem_escuta(self, funcao, windows):
+        """Compila o harness com a funcao remendada e roda os testes. Devolve (codigo de saida, saida)."""
+        with open(os.path.join(AQUI, "fixtures", "sem_escuta_molde.rs"), encoding="utf-8") as f:
+            molde = f.read()
+        arq = os.path.join(self.tmp, "sem_escuta_%s.rs" % ("win" if windows else "outro"))
+        with open(arq, "w", encoding="utf-8") as f:
+            f.write(molde.replace("//@FUNCAO@", funcao))
+        exe = arq[:-3]
+        # --cfg windows simula o ramo do Windows num harness que roda no Mac; o rustc avisa disso, por isso o -A
+        cfg = ["--cfg", "windows", "-A", "explicit_builtin_cfgs_in_flags"] if windows else []
+        r = subprocess.run(["rustc", "--edition", "2021", "--test"] + cfg + ["-o", exe, arq],
+                           capture_output=True, text=True, timeout=170)
+        if r.returncode != 0:
+            return 1, r.stderr[-3000:]
+        t = subprocess.run([exe, "--test-threads=1"], capture_output=True, text=True, timeout=60)
+        return t.returncode, t.stdout[-2000:] + t.stderr[-1000:]
+
+    def funcao_sem_escuta(self):
+        rm = self.remendado("src/rendezvous_mediator.rs")
+        i = rm.index("fn sem_escuta_tcp() -> bool {")
+        return rm[i:rm.index("\n}\n", i) + 3]
+
+    def test_sem_escuta_tcp_em_rust(self):
+        """A funcao remendada, com dublês: cortada so no Windows sem instalar."""
+        if not shutil.which("rustc"):
+            self.skipTest("precisa de rustc")
+        self.aplicado()
+        funcao = self.funcao_sem_escuta()
+        for windows in (False, True):
+            rc, saida = self.rodar_sem_escuta(funcao, windows)
+            self.assertEqual(rc, 0, "windows=%s\n%s" % (windows, saida))
+
+    def test_sem_escuta_tcp_cortar_app_instalado_reprova(self):
+        """Caso negativo: se o app instalado perder a escuta, o harness do Windows tem de falhar."""
+        if not shutil.which("rustc"):
+            self.skipTest("precisa de rustc")
+        self.aplicado()
+        funcao = self.funcao_sem_escuta()
+        ruim = funcao.replace("return !crate::platform::is_installed();", "return true;")
+        self.assertNotEqual(ruim, funcao)
+        rc, saida = self.rodar_sem_escuta(ruim, True)
+        self.assertNotEqual(rc, 0, saida)
+
 
 SHA1_ASSIST = "b33b3b9c9133949c50a1f39c0792f912d2923f5d"  # sha1 de exemplo (fixture); o de verdade nao esta no repo
 SENHA_P12 = "senha-do-p12-de-teste-93817"

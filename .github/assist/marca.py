@@ -236,6 +236,11 @@ def chaves(senha, espera):
     )
 
 
+def chave_nova(chave, valor):
+    """Acrescenta uma chave de traducao nova no fim do mapa do idioma (mesmo ponto que chaves())."""
+    return t(_FIM_LANG, '        ("%s", "%s"),\n' % (chave, valor) + _FIM_LANG)
+
+
 _PT_ANTIGA = "Há uma versão antiga instalada neste computador. Atualize para continuar."
 _PT_CHAVES = ("Atualize abaixo para ver a senha", "Esperando a atualização")
 AVISOS = {
@@ -401,6 +406,44 @@ CORES = {
           "color: MyTheme.accent,\n                          width: 1.0,"),
     ],
     _LIB + "desktop/pages/server_page.dart": [
+        # janela de aceite sem instalar (card T07): sai o botao verde "Accept and Elevate"; o aviso fica acima
+        t(
+            "        Offstage(\n"
+            "          offstage: !showElevation || !showAccept,\n"
+            "          child: buildButton(context, color: Colors.green[700], onClick: () {\n"
+            "            handleAccept(context);\n"
+            "            handleElevate(context);\n"
+            "            windowManager.minimize();\n"
+            "          },\n"
+            "              text: 'Accept and Elevate',\n"
+            "              icon: Icon(\n"
+            "                Icons.security_rounded,\n"
+            "                color: Colors.white,\n"
+            "                size: 14,\n"
+            "              ),\n"
+            "              textColor: Colors.white,\n"
+            "              tooltip: 'accept_and_elevate_btn_tooltip'),\n"
+            "        ),\n",
+            "        // ASSIST: sem o botao verde; o aviso fica acima dos botoes e explica a confirmacao do Windows\n"
+            "        if (showElevation && showAccept)\n"
+            "          Padding(\n"
+            "            padding: const EdgeInsets.only(bottom: 8),\n"
+            "            child: Text(\n"
+            "              translate('assist-elevate-after-accept-tip'),\n"
+            "              textAlign: TextAlign.center,\n"
+            "              style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 12),\n"
+            "            ),\n"
+            "          ),\n",
+        ),
+        # o Aceitar eleva sozinho quando a janela oferece elevacao (Windows, sem instalar, com senha de admin)
+        t(
+            "                        handleAccept(context);\n"
+            "                        windowManager.minimize();\n",
+            "                        handleAccept(context);\n"
+            "                        // ASSIST: sem instalar, o Aceitar ja pede a elevacao (confirmacao do Windows)\n"
+            "                        if (showElevation) handleElevate(context);\n"
+            "                        windowManager.minimize();\n",
+        ),
         # quadrado da inicial do tecnico: a cor sorteada pelo nome caia em azul
         t("color: str2color(client.name),", "color: MyTheme.accent,"),
         # cabecalho da janela de aceite: cor lisa
@@ -965,6 +1008,49 @@ TECLADO_MAC = {
 }
 
 
+# Sem instalar no Windows (card T07): "Aceitar" ja eleva, e o aviso acima dos botoes explica a confirmacao do
+# Windows. Chave nova nas tres linguas do card (pt_PT nao entra: ver o relatorio do card).
+_TIP_ELEVAR = "assist-elevate-after-accept-tip"
+TIP_ELEVAR = {
+    "src/lang/pt_BR.rs": [chave_nova(_TIP_ELEVAR, "Depois de aceitar, o Windows pede uma confirmação. Clique em Sim para o técnico poder controlar todo o computador.")],
+    "src/lang/en.rs": [chave_nova(_TIP_ELEVAR, "After you accept, Windows asks you to confirm. Click Yes so the technician can control the whole computer.")],
+    "src/lang/es.rs": [chave_nova(_TIP_ELEVAR, "Después de aceptar, Windows pide una confirmación. Haga clic en Sí para que el técnico pueda controlar todo el equipo.")],
+}
+
+# Textos do pedido de permissao de administrador (card T07): so pt_BR, como o card manda.
+TEXTOS_ELEVAR = {
+    "src/lang/pt_BR.rs": [
+        lang("Prompt", "Aviso"),
+        lang("elevated_foreground_window_tip", "O programa aberto na outra máquina exige permissão de administrador, então seu mouse e teclado não funcionam agora. Peça para a pessoa minimizar esse programa ou peça a permissão no botão abaixo."),
+        lang("request_elevation_tip", "Ao pedir, a confirmação do Windows aparece na tela dela, e ela precisa clicar em Sim."),
+        lang("Request Elevation", "Pedir permissão de administrador"),
+        lang("Wait", "Esperar"),
+    ],
+}
+
+# Escuta TCP (card T07): sem instalar no Windows, a conexao nao abre escuta; a ponte leva. Instalado e os outros
+# sistemas seguem a regra de sempre (is_disable_tcp_listen). Os dois pontos de rendezvous_mediator.rs usam a mesma funcao.
+_SEM_ESCUTA = (
+    "// ASSIST: sem instalar no Windows nao ha escuta TCP: a conexao segue pela ponte e o Firewall nao pergunta.\n"
+    "fn sem_escuta_tcp() -> bool {\n"
+    "    if config::is_disable_tcp_listen() {\n"
+    "        return true;\n"
+    "    }\n"
+    "    #[cfg(windows)]\n"
+    "    return !crate::platform::is_installed();\n"
+    "    #[cfg(not(windows))]\n"
+    "    return false;\n"
+    "}\n\n"
+)
+REDEZVOUS_RS = [
+    t("        if is_ipv4(&self.addr) && !relay && !config::is_disable_tcp_listen() {",
+      "        if is_ipv4(&self.addr) && !relay && !sem_escuta_tcp() {"),
+    t("            || (config::is_disable_tcp_listen() && ph.udp_port <= 0);",
+      "            || (sem_escuta_tcp() && ph.udp_port <= 0);"),
+    t("fn get_direct_port() -> i32 {\n", _SEM_ESCUTA + "fn get_direct_port() -> i32 {\n"),
+]
+
+
 def plano():
     arquivos = {
         "src/common.rs": COMMON_RS,
@@ -974,13 +1060,14 @@ def plano():
         "src/server/connection.rs": CONEXAO_RS,
         "src/platform/linux.rs": LINUX_RS,
         "src/ipc.rs": IPC_RS,
+        "src/rendezvous_mediator.rs": REDEZVOUS_RS,
         _LIB + "main.dart": SENHA_AO_ABRIR,
     }
     arquivos.update(LANGS)
     arquivos.update(CORES)
     arquivos[_LIB + "common.dart"] = arquivos[_LIB + "common.dart"] + SENHA_AO_FECHAR
     # idiomas e telas que ja tinham trocas: as duas listas valem, na ordem
-    for rel, trocas in list(AVISOS.items()) + list(ROTULOS.items()) + list(TELAS.items()) + list(SERVICO.items()) + list(RESUMO.items()) + list(LISTA.items()) + list(TECLADO_MAC.items()):
+    for rel, trocas in list(AVISOS.items()) + list(ROTULOS.items()) + list(TELAS.items()) + list(SERVICO.items()) + list(RESUMO.items()) + list(LISTA.items()) + list(TECLADO_MAC.items()) + list(TIP_ELEVAR.items()) + list(TEXTOS_ELEVAR.items()):
         arquivos[rel] = arquivos.get(rel, []) + trocas
     tela = _LIB + "desktop/pages/desktop_home_page.dart"
     arquivos[tela] = arquivos[tela] + SENHA_NO_BOTAO_SAIR
