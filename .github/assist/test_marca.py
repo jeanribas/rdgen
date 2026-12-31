@@ -14,6 +14,9 @@ sys.path.insert(0, AQUI)
 import marca  # noqa: E402
 
 FONTE = os.environ.get("RUSTDESK_FONTE", "")
+# chave do aviso de aceite = a frase em ingles (convencao do RustDesk); a antiga so serve para o teste negativo
+CHAVE_AVISO_ACEITE = "After you accept, Windows asks you to confirm. Click Yes so the technician can control the whole computer."
+CHAVE_ANTIGA = "assist-elevate-after-accept-tip"
 
 # azuis e rosas que nao podem sobrar em flutter/lib/desktop, flutter/lib/common e common.dart
 PROIBIDOS = re.compile(
@@ -838,7 +841,7 @@ class MarcaTest(unittest.TestCase):
             erros.append("ha elevacao sem condicao no botao")
         if "if (showElevation && showAccept)\n          Padding(" not in texto:
             erros.append("aviso sem a condicao showElevation && showAccept")
-        if "translate('assist-elevate-after-accept-tip')" not in texto:
+        if "translate('After you accept, Windows asks you to confirm. Click Yes so the technician can control the whole computer.')" not in texto:
             erros.append("aviso nao usa a chave")
         if "            if (showAccept)\n              Expanded(" not in texto:
             erros.append("botao Aceitar nao depende mais de showAccept")
@@ -852,7 +855,7 @@ class MarcaTest(unittest.TestCase):
         self.assertEqual(self.erros_aceite(texto), [])
         # sem instalar e com elevacao, o aviso so aparece junto do Aceitar: Padding dentro do if
         self.assertLess(texto.index("if (showElevation && showAccept)"),
-                        texto.index("translate('assist-elevate-after-accept-tip')"))
+                        texto.index("translate('After you accept, Windows asks you to confirm. Click Yes so the technician can control the whole computer.')"))
 
     def test_aceitar_eleva_so_com_elevacao_sabotagem(self):
         """Caso negativo: elevar sempre no Aceitar tem de reprovar."""
@@ -871,14 +874,21 @@ class MarcaTest(unittest.TestCase):
         self.assertNotEqual(self.erros_aceite(volta), [])
 
     def test_textos_do_aviso_de_aceite(self):
+        """A chave e a frase em ingles; pt_BR, pt_PT e es traduzem; en.rs nao tem entrada."""
         self.aplicado()
-        esperados = {
-            "src/lang/pt_BR.rs": "Depois de aceitar, o Windows pede uma confirmação. Clique em Sim para o técnico poder controlar todo o computador.",
-            "src/lang/en.rs": "After you accept, Windows asks you to confirm. Click Yes so the technician can control the whole computer.",
-            "src/lang/es.rs": "Después de aceptar, Windows pide una confirmación. Haga clic en Sí para que el técnico pueda controlar todo el equipo.",
-        }
+        esperados = {"src/lang/pt_BR.rs": 'Depois de aceitar, o Windows pede uma confirmação. Clique em Sim para o técnico poder controlar todo o computador.', "src/lang/pt_PT.rs": 'Depois de aceitar, o Windows pede uma confirmação. Clique em Sim para o técnico poder controlar todo o computador.', "src/lang/es.rs": 'Después de aceptar, Windows pide una confirmación. Haga clic en Sí para que el técnico pueda controlar todo el equipo.'}
         for rel, texto in esperados.items():
-            self.assertEqual(self.ler(rel).count('("assist-elevate-after-accept-tip", "%s")' % texto), 1, rel)
+            self.assertEqual(self.ler(rel).count('("%s", "%s")' % (CHAVE_AVISO_ACEITE, texto)), 1, rel)
+        self.assertNotIn('("%s", ', self.ler("src/lang/en.rs"))
+
+    def test_idioma_sem_chave_cai_na_frase_em_ingles(self):
+        """Sem traducao, o lang.rs devolve a propria chave (ingles): a chave tem de ser a frase em ingles."""
+        self.aplicado()
+        self.assertIn("translate('%s')" % 'After you accept, Windows asks you to confirm. Click Yes so the technician can control the whole computer.', self.ler("flutter/lib/desktop/pages/server_page.dart"))
+        for rel in ("src/lang/fr.rs", "src/lang/de.rs", "src/lang/en.rs"):
+            self.assertNotIn('("%s", ' % 'After you accept, Windows asks you to confirm. Click Yes so the technician can control the whole computer.', self.ler(rel), rel)
+        for rel in ("src/lang/pt_BR.rs", "src/lang/pt_PT.rs", "src/lang/es.rs"):
+            self.assertNotIn('("%s", ' % 'assist-elevate-after-accept-tip', self.ler(rel), rel)
 
     def test_textos_do_pedido_de_permissao(self):
         self.aplicado()

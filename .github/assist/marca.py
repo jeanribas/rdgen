@@ -429,7 +429,7 @@ CORES = {
             "          Padding(\n"
             "            padding: const EdgeInsets.only(bottom: 8),\n"
             "            child: Text(\n"
-            "              translate('assist-elevate-after-accept-tip'),\n"
+            "              translate('After you accept, Windows asks you to confirm. Click Yes so the technician can control the whole computer.'),\n"
             "              textAlign: TextAlign.center,\n"
             "              style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 12),\n"
             "            ),\n"
@@ -1009,11 +1009,12 @@ TECLADO_MAC = {
 
 
 # Sem instalar no Windows (card T07): "Aceitar" ja eleva, e o aviso acima dos botoes explica a confirmacao do
-# Windows. Chave nova nas tres linguas do card (pt_PT nao entra: ver o relatorio do card).
-_TIP_ELEVAR = "assist-elevate-after-accept-tip"
+# Windows. A chave e a propria frase em ingles (convencao do RustDesk): sem traducao, o lang.rs cai no en.rs
+# e mostra a frase em ingles. Traducoes: pt_BR, pt_PT e es; en.rs nao precisa de entrada.
+_TIP_ELEVAR = "After you accept, Windows asks you to confirm. Click Yes so the technician can control the whole computer."
 TIP_ELEVAR = {
     "src/lang/pt_BR.rs": [chave_nova(_TIP_ELEVAR, "Depois de aceitar, o Windows pede uma confirmação. Clique em Sim para o técnico poder controlar todo o computador.")],
-    "src/lang/en.rs": [chave_nova(_TIP_ELEVAR, "After you accept, Windows asks you to confirm. Click Yes so the technician can control the whole computer.")],
+    "src/lang/pt_PT.rs": [chave_nova(_TIP_ELEVAR, "Depois de aceitar, o Windows pede uma confirmação. Clique em Sim para o técnico poder controlar todo o computador.")],
     "src/lang/es.rs": [chave_nova(_TIP_ELEVAR, "Después de aceptar, Windows pide una confirmación. Haga clic en Sí para que el técnico pueda controlar todo el equipo.")],
 }
 
