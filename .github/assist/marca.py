@@ -1023,9 +1023,9 @@ TEXTOS_ELEVAR = {
     "src/lang/pt_BR.rs": [
         lang("Prompt", "Aviso"),
         lang("elevated_foreground_window_tip", "O programa aberto na outra máquina exige permissão de administrador, então seu mouse e teclado não funcionam agora. Peça para a pessoa minimizar esse programa ou peça a permissão no botão abaixo."),
-        lang("request_elevation_tip", "Ao pedir, a confirmação do Windows aparece na tela dela, e ela precisa clicar em Sim."),
+        lang("request_elevation_tip", "Ao pedir, a confirmação do Windows aparece na tela da outra pessoa, que precisa clicar em Sim."),
         lang("Request Elevation", "Pedir permissão de administrador"),
-        lang("Wait", "Esperar"),
+        lang("Wait", "Aguardar"),
     ],
 }
 

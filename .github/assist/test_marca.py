@@ -845,6 +845,7 @@ class MarcaTest(unittest.TestCase):
             erros.append("aviso nao usa a chave")
         if "            if (showAccept)\n              Expanded(" not in texto:
             erros.append("botao Aceitar nao depende mais de showAccept")
+        erros.extend(self.erros_elevacao(texto))
         if "    final showElevation = canElevate &&" not in texto:
             erros.append("showElevation mudou: instalado/senha/Linux/Mac sairiam do estado de hoje")
         return erros
@@ -856,6 +857,55 @@ class MarcaTest(unittest.TestCase):
         # sem instalar e com elevacao, o aviso so aparece junto do Aceitar: Padding dentro do if
         self.assertLess(texto.index("if (showElevation && showAccept)"),
                         texto.index("translate('After you accept, Windows asks you to confirm. Click Yes so the technician can control the whole computer.')"))
+
+    def erros_elevacao(self, texto):
+        """A elevacao so sai do Aceitar (com showElevation) e do Elevate da janela ja autorizada."""
+        erros = []
+        n = texto.count("bind.cmElevatePortable(")
+        if n != 1:
+            erros.append("cmElevatePortable aparece %d vezes; so pode ser 1, dentro de handleElevate" % n)
+        else:
+            i = texto.index("  void handleElevate(BuildContext context) {")
+            if "bind.cmElevatePortable(" not in texto[i:texto.index("\n  }\n", i)]:
+                erros.append("cmElevatePortable fora de handleElevate")
+        chamadas = [m.start() for m in re.finditer(r"handleElevate\(context\);", texto)]
+        if len(chamadas) != 2:
+            erros.append("handleElevate(context) chamado %d vezes; so no Aceitar e no Elevate" % len(chamadas))
+        # botao Aceitar: handleAccept e, depois, a elevacao condicionada a showElevation
+        fim_aceitar = texto.index("text: 'Accept',")
+        bloco = texto[texto.rindex("onClick: () {", 0, fim_aceitar):fim_aceitar]
+        if "handleAccept(context);\n" not in bloco or \
+                "if (showElevation) handleElevate(context);" not in bloco[bloco.index("handleAccept(context);\n"):]:
+            erros.append("Aceitar sem handleAccept seguido de if (showElevation) handleElevate")
+        # botao Elevate da janela ja autorizada: a outra chamada
+        fim_elevate = texto.index("text: 'Elevate',")
+        ini_elevate = texto.rindex("onClick", 0, fim_elevate)
+        if not any(ini_elevate <= c <= fim_elevate for c in chamadas):
+            erros.append("handleElevate fora do Elevate da janela autorizada")
+        return erros
+
+    def test_elevacao_so_sai_do_aceitar(self):
+        self.aplicado()
+        self.assertEqual(self.erros_elevacao(self.ler("flutter/lib/desktop/pages/server_page.dart")), [])
+
+    def test_elevacao_no_cancelar_reprova(self):
+        """Caso negativo: handleDisconnect (Cancelar) chamando cmElevatePortable tem de reprovar."""
+        self.aplicado()
+        texto = self.ler("flutter/lib/desktop/pages/server_page.dart")
+        sabotado = texto.replace("  void handleDisconnect() {\n    bind.cmCloseConnection(connId: client.id);\n",
+                                 "  void handleDisconnect() {\n    bind.cmCloseConnection(connId: client.id);\n"
+                                 "    bind.cmElevatePortable(connId: client.id);\n")
+        self.assertNotEqual(sabotado, texto)
+        self.assertNotEqual(self.erros_elevacao(sabotado), [])
+
+    def test_aceitar_sem_handle_accept_reprova(self):
+        """Caso negativo: Aceitar sem handleAccept (so elevaria) tem de reprovar."""
+        self.aplicado()
+        texto = self.ler("flutter/lib/desktop/pages/server_page.dart")
+        sabotado = texto.replace("                        handleAccept(context);\n                        // ASSIST",
+                                 "                        // ASSIST")
+        self.assertNotEqual(sabotado, texto)
+        self.assertNotEqual(self.erros_elevacao(sabotado), [])
 
     def test_aceitar_eleva_so_com_elevacao_sabotagem(self):
         """Caso negativo: elevar sempre no Aceitar tem de reprovar."""
@@ -879,7 +929,7 @@ class MarcaTest(unittest.TestCase):
         esperados = {"src/lang/pt_BR.rs": 'Depois de aceitar, o Windows pede uma confirmação. Clique em Sim para o técnico poder controlar todo o computador.', "src/lang/pt_PT.rs": 'Depois de aceitar, o Windows pede uma confirmação. Clique em Sim para o técnico poder controlar todo o computador.', "src/lang/es.rs": 'Después de aceptar, Windows pide una confirmación. Haga clic en Sí para que el técnico pueda controlar todo el equipo.'}
         for rel, texto in esperados.items():
             self.assertEqual(self.ler(rel).count('("%s", "%s")' % (CHAVE_AVISO_ACEITE, texto)), 1, rel)
-        self.assertNotIn('("%s", ', self.ler("src/lang/en.rs"))
+        self.assertNotIn('("%s", ' % CHAVE_AVISO_ACEITE, self.ler("src/lang/en.rs"))
 
     def test_idioma_sem_chave_cai_na_frase_em_ingles(self):
         """Sem traducao, o lang.rs devolve a propria chave (ingles): a chave tem de ser a frase em ingles."""
@@ -896,8 +946,8 @@ class MarcaTest(unittest.TestCase):
         for linha in (
             '("Prompt", "Aviso"),',
             '("Request Elevation", "Pedir permissão de administrador"),',
-            '("Wait", "Esperar"),',
-            '("request_elevation_tip", "Ao pedir, a confirmação do Windows aparece na tela dela, e ela precisa clicar em Sim."),',
+            '("Wait", "Aguardar"),',
+            '("request_elevation_tip", "Ao pedir, a confirmação do Windows aparece na tela da outra pessoa, que precisa clicar em Sim."),',
             '("elevated_foreground_window_tip", "O programa aberto na outra máquina exige permissão de administrador, então seu mouse e teclado não funcionam agora. Peça para a pessoa minimizar esse programa ou peça a permissão no botão abaixo."),',
         ):
             self.assertEqual(pt.count(linha), 1, linha)
