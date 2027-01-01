@@ -60,7 +60,10 @@ security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$senha_ch
 security list-keychains -d user -s "$chaveiro" ${anteriores[@]+"${anteriores[@]}"}
 trocou_lista=1
 
-codesign --force --deep --preserve-metadata=entitlements --sign "$esperado" --keychain "$chaveiro" "$app" \
+# Sem --preserve-metadata=entitlements de proposito: o build do Xcode traz com.apple.security.get-task-allow, e essa marca
+# deixa outro processo do mesmo usuario se anexar ao app, que tem a permissao de controle do Mac. Os apps publicados ate
+# hoje nao tinham entitlement nenhum (sem hardened runtime), entao nao ha o que preservar.
+codesign --force --deep --sign "$esperado" --keychain "$chaveiro" "$app" \
   || erro "codesign nao assinou com o certificado da ASSIST"
 
 requisito="$(codesign -d -r- "$app" 2>&1)" || erro "nao leu o requisito de assinatura do app"
@@ -70,4 +73,20 @@ case "$requisito" in
 esac
 
 codesign --verify --deep "$app" || erro "a assinatura nao passou na conferencia (codesign --verify --deep)"
+
+# nenhum alvo pode sair com get-task-allow: o app e os executaveis/bibliotecas dentro dele
+sem_get_task_allow() {
+  local alvo="$1" entitlements
+  entitlements="$(codesign -d --entitlements - "$alvo" 2>&1)" \
+    || erro "nao leu os entitlements de $alvo"
+  case "$entitlements" in
+    *get-task-allow*) erro "$alvo saiu com a marca com.apple.security.get-task-allow (marca de build de debug); outro processo poderia se anexar a ele" ;;
+  esac
+}
+
+shopt -s nullglob
+sem_get_task_allow "$app"
+for alvo in "$app"/Contents/MacOS/* "$app"/Contents/Frameworks/*.dylib "$app"/Contents/Frameworks/*.framework; do
+  sem_get_task_allow "$alvo"
+done
 echo "assina_mac.sh: $app assinado com o certificado da ASSIST"

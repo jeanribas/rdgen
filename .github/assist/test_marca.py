@@ -1045,6 +1045,11 @@ echo "codesign $*" >> "$FAKE_LOG"
 case " $* " in
   *" --sign "*) [ -z "${FAKE_CODESIGN_FALHA:-}" ] || exit 1 ;;
   *" --verify "*) [ -z "${FAKE_VERIFY_FALHA:-}" ] || exit 1 ;;
+  *" --entitlements "*)
+    for alvo; do :; done
+    if [ -n "${FAKE_GTA_ALVO:-}" ] && [ "$alvo" = "$FAKE_GTA_ALVO" ]; then
+      printf '<?xml version="1.0"?>\\n<dict>\\n\\t<key>com.apple.security.get-task-allow</key>\\n\\t<true/>\\n</dict>\\n'
+    fi ;;
   *" -d "*) printf 'Executable=/x\\ndesignated => identifier "br.com.assist.tecnico" and certificate leaf = H"%s"\\n' "$FAKE_LEAF" >&2 ;;
 esac
 exit 0
@@ -1113,8 +1118,7 @@ class AssinaturaMacTest(unittest.TestCase):
         r, saida = self.rodar()
         self.assertEqual(r.returncode, 0, saida)
         self.assertIn("assinado com o certificado da ASSIST", saida)
-        self.assertIn("codesign --force --deep --preserve-metadata=entitlements --sign %s --keychain" % SHA1_ASSIST,
-                      self.log_lista())
+        self.assertIn("codesign --force --deep --sign %s --keychain" % SHA1_ASSIST, self.log_lista())
 
     def test_sha1_maiusculo_no_arquivo_tambem_passa(self):
         self.sha1(SHA1_ASSIST.upper() + "\n")
@@ -1180,6 +1184,54 @@ class AssinaturaMacTest(unittest.TestCase):
             r, saida = self.rodar(extra=extra)
             self.assertNotIn(SENHA_P12, saida)
             self.assertNotIn(SENHA_P12, r.stdout + r.stderr)
+
+    def bundle(self):
+        """App com um executavel, uma dylib e um framework: os alvos que o script confere."""
+        macos = os.path.join(self.app, "Contents", "MacOS")
+        frameworks = os.path.join(self.app, "Contents", "Frameworks")
+        os.makedirs(macos)
+        os.makedirs(os.path.join(frameworks, "Interno.framework"))
+        open(os.path.join(macos, "Teste"), "w").close()
+        open(os.path.join(frameworks, "libinterna.dylib"), "w").close()
+        return os.path.join(macos, "Teste"), os.path.join(frameworks, "libinterna.dylib")
+
+    def test_app_limpo_passa_e_confere_entitlements(self):
+        self.sha1()
+        self.bundle()
+        r, saida = self.rodar()
+        self.assertEqual(r.returncode, 0, saida)
+        self.assertIn("codesign -d --entitlements - ", self.log_lista())
+
+    def test_get_task_allow_no_app_reprova(self):
+        self.sha1()
+        self.bundle()
+        r, saida = self.rodar(extra={"FAKE_GTA_ALVO": self.app})
+        self.assertEqual(r.returncode, 1, saida)
+        self.assertIn("::error::assina_mac.sh:", saida)
+        self.assertIn("get-task-allow", saida)
+
+    def test_get_task_allow_so_num_executavel_interno_reprova(self):
+        self.sha1()
+        executavel, _ = self.bundle()
+        r, saida = self.rodar(extra={"FAKE_GTA_ALVO": executavel})
+        self.assertEqual(r.returncode, 1, saida)
+        self.assertIn("get-task-allow", saida)
+        self.assertIn(executavel, saida)
+
+    def test_get_task_allow_so_numa_dylib_reprova(self):
+        self.sha1()
+        _, dylib = self.bundle()
+        r, saida = self.rodar(extra={"FAKE_GTA_ALVO": dylib})
+        self.assertEqual(r.returncode, 1, saida)
+        self.assertIn("get-task-allow", saida)
+
+    def test_assinatura_nao_preserva_metadados(self):
+        self.sha1()
+        self.bundle()
+        self.rodar()
+        for linha in self.log_lista().splitlines():
+            if linha.startswith("codesign --force"):
+                self.assertNotIn("--preserve-metadata", linha)
 
     def test_passo_do_workflow_chama_o_script_do_jeito_certo(self):
         with open(os.path.join(AQUI, "..", "workflows", "generator-macos.yml"), encoding="utf-8") as f:
